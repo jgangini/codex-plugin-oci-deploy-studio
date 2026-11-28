@@ -1,0 +1,34 @@
+services:
+  paperclip:
+    networks:
+      default:
+        gw_priority: 1
+      deploy-studio: {}
+    volumes:
+      - ./plugin:/opt/deploy-studio/plugin:ro
+
+  deploy-studio-engine:
+    build: ./engine
+    restart: unless-stopped
+    environment:
+      DEPLOY_STUDIO_DB: /data/deploy-studio.sqlite3
+    volumes:
+      - deploy-studio-data:/data
+    networks:
+      - deploy-studio
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8080/health', timeout=2).close()"]
+      interval: 5s
+      timeout: 3s
+      retries: 6
+
+networks:
+  deploy-studio:
+    internal: true
+
+volumes:
+  deploy-studio-data:

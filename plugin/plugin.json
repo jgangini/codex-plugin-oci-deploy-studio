@@ -1,0 +1,32 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "codex-plugin-oci-deploy-studio",
+  "version": "0.4.9-dev.0",
+  "description": "Integra proyectos con AI Cloud Tech Next, construye Terraform para OCI y configura el correo de despliegue. Incluye skills para preparar proyectos y ensayar el motor headless desde Paperclip.",
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "OCI Deploy Studio",
+        "shortDescription": "Terraform y diagnóstico OCI",
+        "longDescription": "Prepara el manifiesto v2 de AI Cloud Tech Next, construye Terraform para OCI y configura el correo que entrega los accesos y adjuntos al completar el despliegue. Incluye skills para preparar proyectos y ensayar el motor headless desde Paperclip.",
+        "category": "Developer Tools",
+        "capabilities": [
+          "Interactive",
+          "Write"
+        ],
+        "defaultPrompt": [
+          "Integra este proyecto con AI Cloud Tech Next usando el manifiesto v2.",
+          "Prepara Terraform para OCI con el patrón Workbench Starter Kits.",
+          "Configura el correo de acceso a este despliegue con el estándar de AI Cloud Tech Next."
+        ],
+        "developerName": "Joel Gangini",
+        "brandColor": "#000000",
+        "composerIcon": "./assets/icon.png",
+        "logo": "./assets/icon.png"
+      }
+    }
+  },
+  "author": {
+    "name": "Joel Gangini"
+  }
+}

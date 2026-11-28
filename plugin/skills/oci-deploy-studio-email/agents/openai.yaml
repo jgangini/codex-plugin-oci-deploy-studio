@@ -1,0 +1,4 @@
+interface:
+  display_name: Correo de Deploy Studio
+  short_description: Estandariza el correo de acceso al despliegue
+  default_prompt: Configura y verifica el correo de acceso de este proyecto con el formato de AI Cloud Tech Next Deploy Studio.

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Diagnóstico de Deploy Studio"
+  short_description: "Investiga ejecuciones con capturas locales"
+  default_prompt: "Usa $oci-deploy-studio-diagnostics para encontrar la captura de este despliegue, revisar los logs y corregir el error confirmado."

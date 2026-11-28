@@ -1,0 +1,4 @@
+interface:
+  display_name: AI Cloud Tech Next
+  short_description: Integra proyectos con Deploy Studio v2
+  default_prompt: Prepara el manifiesto v2 y revisa el formulario de este proyecto en Deploy Studio.

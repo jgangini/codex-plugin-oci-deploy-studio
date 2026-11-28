@@ -1,0 +1,4 @@
+interface:
+  display_name: Terraform OCI
+  short_description: Diseña y valida infraestructura OCI
+  default_prompt: Construye la infraestructura Terraform para este caso de OCI usando Starter Kits v2 como referencia.

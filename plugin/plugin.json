@@ -2,13 +2,13 @@
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "codex-plugin-oci-deploy-studio",
   "version": "0.4.9-dev.0",
-  "description": "Integra proyectos con AI Cloud Tech Next, construye Terraform para OCI y configura el correo de despliegue. Incluye skills para preparar proyectos y ensayar el motor headless desde Paperclip.",
+  "description": "Plugin independiente para Codex. Prepara manifiestos Deploy Studio v2 y Terraform para OCI, configura la entrega de accesos y diagnostica fallos.",
   "extensions": {
     "com.openai": {
       "interface": {
         "displayName": "OCI Deploy Studio",
         "shortDescription": "Terraform y diagnóstico OCI",
-        "longDescription": "Prepara el manifiesto v2 de AI Cloud Tech Next, construye Terraform para OCI y configura el correo que entrega los accesos y adjuntos al completar el despliegue. Incluye skills para preparar proyectos y ensayar el motor headless desde Paperclip.",
+        "longDescription": "Plugin independiente para Codex. Prepara manifiestos Deploy Studio v2 y Terraform para OCI, configura la entrega de accesos y diagnostica fallos. El piloto de simulación para Paperclip es opcional.",
         "category": "Developer Tools",
         "capabilities": [
           "Interactive",

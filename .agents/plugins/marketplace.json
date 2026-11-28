@@ -1,0 +1,20 @@
+{
+  "name": "oci-deploy-studio",
+  "interface": {
+    "displayName": "OCI Deploy Studio"
+  },
+  "plugins": [
+    {
+      "name": "codex-plugin-oci-deploy-studio",
+      "source": {
+        "source": "local",
+        "path": "./plugin"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    }
+  ]
+}

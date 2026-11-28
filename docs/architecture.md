@@ -1,6 +1,10 @@
 # Arquitectura
 
-OCI Deploy Studio prepara definiciones de despliegue v2 y ejecuta un piloto sin portal desde Paperclip. El piloto usa Select AI Analyzer `v1.0.17` con Sales History (`SH_DEMO`). El motor verifica el manifiesto fijado y conserva el plan, la aprobación y el resultado de la simulación.
+OCI Deploy Studio es un [plugin independiente para Codex](../README.md#uso-en-codex). Sus skills, plantillas y scripts preparan y validan definiciones de despliegue v2 en el repositorio propietario de cada solución.
+
+## Integración opcional con Paperclip
+
+El piloto usa Select AI Analyzer `v1.0.17` con Sales History (`SH_DEMO`). El motor verifica el manifiesto fijado y conserva el plan, la aprobación y el resultado de la simulación.
 
 ![Arquitectura del piloto. El operador autoriza en Paperclip y el motor privado consulta el manifiesto y persiste el trabajo en SQLite.](assets/arquitectura.png)
 

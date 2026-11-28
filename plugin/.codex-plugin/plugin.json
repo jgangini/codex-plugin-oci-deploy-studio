@@ -1,6 +1,6 @@
 {
   "name": "codex-plugin-oci-deploy-studio",
-  "version": "0.4.9-dev.1",
+  "version": "0.4.9-dev.2",
   "description": "Plugin independiente para Codex. Prepara manifiestos Deploy Studio v2 y Terraform para OCI, configura la entrega de accesos y diagnostica fallos.",
   "skills": "./skills/",
   "interface": {

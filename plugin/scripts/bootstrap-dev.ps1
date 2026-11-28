@@ -24,10 +24,22 @@ if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
     throw 'Instala uv y Python 3.11 antes de iniciar el bootstrap.'
 }
 
-$local = Get-LocalDirectory $project.FullName '.local'
-$runtime = Get-LocalDirectory $local 'oci-deploy-studio'
-$venv = Get-LocalDirectory $runtime '.venv'
-$cache = Get-LocalDirectory $runtime 'uv-cache'
+$support = Get-LocalDirectory $project.FullName '.oci-deploy-studio'
+$ignore = Join-Path $support '.gitignore'
+try {
+    $stream = [IO.File]::Open($ignore, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write)
+    try {
+        $stream.WriteByte([byte][char]'*')
+        $stream.WriteByte(10)
+    } finally {
+        $stream.Dispose()
+    }
+} catch [IO.IOException] {
+    if (-not [IO.File]::Exists($ignore)) { throw }
+}
+$null = Get-LocalDirectory $support 'tmp'
+$venv = Get-LocalDirectory $support '.venv'
+$cache = Get-LocalDirectory $support 'uv-cache'
 $ociDirectory = Get-LocalDirectory $project.FullName '.oci'
 $lockedProject = Join-Path (Split-Path -Parent $PSScriptRoot) 'runtime'
 $previousEnvironment = $env:UV_PROJECT_ENVIRONMENT
@@ -39,7 +51,7 @@ try {
     $env:UV_PROJECT_ENVIRONMENT = $previousEnvironment
 }
 
-Write-Output 'Entorno local preparado en .local/oci-deploy-studio/.venv.'
+Write-Output 'Entorno local preparado en .oci-deploy-studio/.venv. Usa .oci-deploy-studio/tmp para referencias.'
 if ($CheckCredentials) {
     $pythonRelative = if ([IO.Path]::DirectorySeparatorChar -eq '\') { 'Scripts/python.exe' } else { 'bin/python' }
     $python = Join-Path $venv $pythonRelative

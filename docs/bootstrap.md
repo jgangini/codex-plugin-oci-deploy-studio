@@ -7,10 +7,12 @@ El plugin reutiliza el patrón de AIDP Migration Workbench: Python 3.11, uv, un 
 | Ubicación | Contenido |
 | --- | --- |
 | `plugin/runtime/` en el paquete instalado | `pyproject.toml`, `uv.lock` y el doctor, compartidos como código y configuración. |
-| `<proyecto>/.local/oci-deploy-studio/` | Una `.venv` y un caché de uv exclusivos del proyecto o worktree. |
+| `<proyecto>/.oci-deploy-studio/` | Una `.venv`, un caché de uv y un directorio `tmp/` exclusivos del proyecto o worktree. |
 | `<proyecto>/.oci/` | `config` y `key.pem` que aporta el operador. El bootstrap crea la carpeta si hace falta y conserva sus archivos. |
 
-Cada proyecto o worktree recibe rutas distintas. El entorno general del proyecto y la instalación de uv se pueden seguir usando en paralelo. Mantén `.local/` y `.oci/` excluidos de Git en el repositorio propietario antes de colocar credenciales.
+Cada proyecto o worktree recibe rutas distintas. El bootstrap crea una exclusión local dentro de `.oci-deploy-studio/` si falta. Mantén esa carpeta y `.oci/` excluidas de Git en el repositorio propietario. Los entornos de versiones anteriores bajo `.local/oci-deploy-studio/` se conservan.
+
+Guarda repositorios de referencia y archivos auxiliares en `.oci-deploy-studio/tmp/`. Para traer una referencia, indica un tag o SHA y conserva la licencia del origen. Ejecuta el generador sobre la raíz de la solución para que `terraform/`, `terraform/deploy-studio.json` y los demás archivos del proyecto queden en su lugar habitual. Las instrucciones y plantillas oficiales se leen desde la instalación del plugin.
 
 ## Preparar y validar
 

@@ -2,6 +2,7 @@
 /.env.*
 !/.env.example
 /.oci/
+/.oci-deploy-studio/
 /.local/
 /.venv/
 /compose.override.yaml

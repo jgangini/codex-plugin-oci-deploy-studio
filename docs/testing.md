@@ -14,7 +14,7 @@ La suite prueba validación del SHA y de la demo, rechazo de credenciales, persi
 Prepara un proyecto de prueba con el [bootstrap local](bootstrap.md) y usa el Python de su entorno para lanzar la suite. Las pruebas generan claves y perfiles sintéticos y ejecutan el doctor sin consultar OCI. En Windows:
 
 ```powershell
-$python = 'C:\proyectos\prueba\.local\oci-deploy-studio\.venv\Scripts\python.exe'
+$python = 'C:\proyectos\prueba\.oci-deploy-studio\.venv\Scripts\python.exe'
 & $python -B -m unittest discover -s plugin/runtime -v
 ```
 

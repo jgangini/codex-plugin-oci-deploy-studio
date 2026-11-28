@@ -12,6 +12,8 @@ description: Prepara o adapta un proyecto para OCI Deploy Studio con el manifies
 5. Sigue GitHub JGangini para inventariar la documentación existente, conservar la licencia y comprobar el diff. Ejecuta las pruebas del repositorio y el chequeo de manifiesto. Deja la revisión preparada localmente. Cualquier operación remota requiere autorización para el destino y alcance concretos.
 6. Si se autoriza publicar, sigue el **release-publish** del plugin GitHub JGangini para el repositorio, tag estable y SHA aprobados. Verifica el tag publicado con **release-verify**. Entrega el resultado con el nombre del repositorio, la versión y el SHA completo.
 
+Cuando el proyecto use un repositorio o archivos de referencia, prepara primero la carpeta de apoyo con la [skill de bootstrap](../oci-deploy-studio-bootstrap/SKILL.md). Guarda esas copias en `.oci-deploy-studio/tmp/` y anota URL, tag o SHA y licencia antes de incorporar código. Usa la raíz de la solución como `SOLUTION_ROOT` para que el generador escriba los archivos que pertenecen al proyecto.
+
 Estos comandos son ejemplos para ejecutar con Python 3.11 o posterior en un entorno con los archivos indicados. Las rutas de entorno pueden definirse en el workspace de autoría.
 
 ~~~bash

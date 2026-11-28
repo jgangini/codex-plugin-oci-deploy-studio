@@ -8,7 +8,9 @@ services:
       - ./plugin:/opt/deploy-studio/plugin:ro
 
   deploy-studio-engine:
-    build: ./engine
+    build:
+      context: .
+      dockerfile: engine/Dockerfile
     restart: unless-stopped
     environment:
       DEPLOY_STUDIO_DB: /data/deploy-studio.sqlite3
@@ -16,6 +18,9 @@ services:
       - deploy-studio-data:/data
     networks:
       - deploy-studio
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777
     cap_drop:
       - ALL
     security_opt:

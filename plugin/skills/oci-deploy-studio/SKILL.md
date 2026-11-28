@@ -5,6 +5,8 @@ description: Integra proyectos con AI Cloud Tech Next mediante el manifiesto Dep
 
 # AI Cloud Tech Next · Deploy Studio v2
 
+Para preparar Python con uv o comprobar la pareja local `config` y `key.pem`, usa la [skill de bootstrap](../oci-deploy-studio-bootstrap/SKILL.md).
+
 1. Identifica el repositorio propietario, el ID del catálogo y el tag de la solución. Lee el manifiesto y los hooks existentes. En un proyecto nuevo puedes generar el manifiesto v2 y la base Terraform juntos con `scripts/deploy_studio.py init` desde la raíz del plugin. Si Terraform ya se generó con los mismos bloques, usa `init --manifest-only` con los mismos identificadores y opciones. Para infraestructura existente con otro contrato, usa `check` primero y adapta el manifiesto en el repositorio propietario.
 2. Empieza con **OCI credentials**, usando `oci_config` y `oci_key`. La interfaz comparte la validación de los dos archivos y muestra **OCI credits** cuando recibe el saldo. Sigue con **Services to deploy**. Elige la región del OCI config si es compatible y ofrece los compartimentos que admite el proyecto. Deriva el nombre nuevo del ID del proyecto en minúsculas y con guiones.
 3. Declara los controles específicos en `form.groups` y `form.fields`. Agrega **Services mode** para AIDP y los selectores de plataforma y workspace al reutilizar. Conserva los nombres `oci_landing`, `oci_bronze`, `oci_silver` y `oci_gold` en Medallion. Incluye `oci_artifacts` cuando el caso tenga componentes complementarios.

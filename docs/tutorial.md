@@ -17,4 +17,4 @@ docker compose -f compose.yaml -f compose.deploy-studio.yaml up -d --build --wai
 4. Crea una tarea para el agente con la petición «Ejecuta la skill oci-deploy-studio-pilot para preparar Select AI Analyzer. Guarda el PLAN, el ID de trabajo y el SHA en un documento de la tarea. Espera mi aprobación de ese PLAN».
 5. Consulta el documento. El motor debe devolver `waiting_for_approval`. Aprueba explícitamente el PLAN simulado identificado. Pide al agente que guarde el resultado y el ID de APPLY en la misma tarea.
 
-El resultado esperado es `succeeded`, un APPLY asociado al PLAN aprobado y `oci_api_calls: 0`. La validación funcional queda pendiente para un laboratorio real. El servicio `deploy-studio-engine:8080` solo es accesible desde la red interna de Compose.
+El resultado esperado es `succeeded`, un APPLY asociado al PLAN aprobado y `oci_api_calls: 0`. La validación funcional queda pendiente para un laboratorio real. El servicio `deploy-studio-engine:8080` solo es accesible desde la red interna de Compose y usa su propio [entorno Python fijado con uv](bootstrap.md#relación-con-docker).

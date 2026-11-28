@@ -17,6 +17,8 @@ codex plugin add codex-plugin-oci-deploy-studio@oci-deploy-studio
 
 Abre el repositorio de la solución en Codex y pide «Usa OCI Deploy Studio para preparar el manifiesto v2 y Terraform para un bucket privado de OCI». La [skill de autoría](plugin/skills/oci-deploy-studio-project/SKILL.md) usa `plugin/scripts/deploy_studio.py` con Python 3.11. La validación completa del manifiesto requiere las dependencias de un checkout de confianza de CloudTechNext. El flujo de revisión y publicación del proyecto propietario se basa en GitHub JGangini.
 
+Para preparar un entorno Python aislado y comprobar un perfil OCI de forma local, usa el [bootstrap con uv](docs/bootstrap.md).
+
 ## Integración opcional con Paperclip
 
 El repositorio incluye un [piloto en Paperclip con Select AI Analyzer](docs/tutorial.md). Compose levanta Paperclip y un motor que simula jobs de OCI Resource Manager mediante los constructores PLAN y APPLY de CloudTechNext. Docker, Paperclip y este motor corresponden al piloto. Las skills de autoría y diagnóstico se usan desde Codex de forma independiente.
@@ -24,6 +26,7 @@ El repositorio incluye un [piloto en Paperclip con Select AI Analyzer](docs/tuto
 ## Documentación
 
 - [Arquitectura y límites del motor](docs/architecture.md)
+- [Bootstrap local y validación de credenciales](docs/bootstrap.md)
 - [Integración opcional y piloto en Paperclip](docs/tutorial.md)
 - [Pruebas locales y resultados esperados](docs/testing.md)
 - [Procedencia del código y del manifiesto del piloto](engine/SOURCES.md)

@@ -1,0 +1,9 @@
+**
+!engine/Dockerfile
+!engine/server.py
+!engine/simulator.py
+!engine/resource_jobs.py
+!engine/fixtures/select-ai-analyzer-v1.0.17.json
+!plugin/runtime/pyproject.toml
+!plugin/runtime/uv.lock
+!plugin/runtime/oci_credentials_doctor.py

@@ -3,6 +3,7 @@
 import argparse
 import configparser
 from getpass import getpass
+import io
 import json
 import os
 from pathlib import Path
@@ -21,6 +22,9 @@ from oci.pagination import list_call_get_all_results
 from oci.resource_manager import models
 
 from direct_contract import Contract
+from direct_protected import (
+    WALLET_VARIABLES, private_bytes, require_matching_plan_secrets, runtime_files, stage_bytes, wallet_from_state,
+)
 from direct_release import Release, SHA
 
 WORK_DIRECTORY = ".oci-deploy-studio"
@@ -167,21 +171,21 @@ def write_json(path, value, *, exclusive=False):
         stream.write("\n")
 
 
-def run_hook(contract, release, workdir, config, name, context, private):
+def run_hook(contract, release, workdir, config, name, context, private, *, protected_files=None, verify_runtime=False):
     hook = contract.hook(name)
     if not hook:
         return {}
     assets = hook.get("release_assets", [])
-    if assets:
+    if assets and not verify_runtime:
         assets_root = workdir / "release-assets"
         assets_root.mkdir(exist_ok=True)
         context = {**context, "release_assets": release.release_assets(assets, assets_root / name)}
     with tempfile.TemporaryDirectory(prefix="oci-studio-hook-") as private_dir:
         folder = Path(private_dir)
         context_path, private_path, output_path = (folder / filename for filename in ("context.json", "inputs.json", "result.json"))
-        write_json(context_path, context, exclusive=True)
+        stage_bytes(context_path, json.dumps(context, ensure_ascii=True).encode())
         requested = {key: private[key] for key in hook.get("secret_inputs", []) if key in private}
-        write_json(private_path, {"inputs": requested}, exclusive=True)
+        stage_bytes(private_path, json.dumps({"inputs": requested}, ensure_ascii=True).encode())
         env = {key: value for key, value in os.environ.items()
                if key.upper() in {"PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "LANG", "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE"}}
         env.update(repository_root=str(contract.root), PYTHONPATH=str(contract.root),
@@ -191,14 +195,31 @@ def run_hook(contract, release, workdir, config, name, context, private):
             profile = configparser.ConfigParser(interpolation=None)
             profile["DEFAULT"] = {key: config[key] for key in PROFILE_FIELDS if config.get(key)}
             config_path = folder / "config"
-            with config_path.open("x", encoding="utf-8") as stream:
-                profile.write(stream)
-            env.update(DEPLOY_STUDIO_OCI_CONFIG=str(config_path), DEPLOY_STUDIO_OCI_KEY=config["key_file"])
-        show({"phase": name})
-        result = subprocess.run([sys.executable, "-B", str(contract.entrypoint(name))],
+            key_path = config["key_file"]
+            if protected_files is not None:
+                key_path = folder / "operator.pem"
+                stage_bytes(key_path, private_bytes(config["key_file"], 16384))
+                profile["DEFAULT"]["key_file"] = str(key_path)
+            stream = io.StringIO()
+            profile.write(stream)
+            stage_bytes(config_path, stream.getvalue().encode())
+            env.update(DEPLOY_STUDIO_OCI_CONFIG=str(config_path), DEPLOY_STUDIO_OCI_KEY=str(key_path))
+        for variable, data in (protected_files or {}).items():
+            path = folder / variable
+            stage_bytes(path, data)
+            env[variable] = str(path)
+        command = [sys.executable, "-B", str(contract.entrypoint(name))]
+        if verify_runtime:
+            command.append("--preflight")
+        show({"phase": "verify_runtime" if verify_runtime else name})
+        result = subprocess.run(command,
                                 cwd=contract.root, env=env, stdin=subprocess.DEVNULL,
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                 timeout=hook.get("timeout_seconds", 120))
+        if verify_runtime:
+            if result.returncode:
+                raise ValueError("Protected runtime preflight failed. Check the distinct OCI identity and signing key.")
+            return {}
         value = read_object(output_path) if output_path.exists() else {}
         if result.returncode or any(event.get("status") == "failed" or event.get("level") == "error"
                                     for event in value.get("events", [])):
@@ -259,11 +280,15 @@ def required_success(job, operation):
         raise ValueError(f"OCI {operation} ended with {job.lifecycle_state}{reason}. Inspect the job in OCI.")
 
 
-def plan_summary(client, job_id):
+def plan_data(client, job_id):
     data = download_json(client.get_job_tf_plan(job_id, tf_plan_format="JSON"))
     if (not re.fullmatch(r"1\.[0-9]+", data.get("format_version", ""))
             or data.get("errored") or data.get("complete") is False or data.get("deferred_changes")):
         raise ValueError("OCI returned an unsupported or incomplete Terraform plan.")
+    return data
+
+
+def plan_actions(data):
     counts = {}
     for change in data.get("resource_changes", []):
         action = "/".join(change["change"]["actions"])
@@ -283,12 +308,18 @@ def plan(args, release, contract, folder, config):
     target = compartment(config, args.compartment)
     supplied = read_object(args.inputs) if args.inputs else {}
     public, private, variables = contract.inputs(supplied, prompt_secret, test_secrets=args.generate_test_secrets)
+    files = runtime_files(args) if contract.protected_wallet else None
+    if files is not None:
+        run_hook(contract, release, folder, config, "post_apply", {}, {}, protected_files=files, verify_runtime=True)
     namespace = oci.object_storage.ObjectStorageClient(config).get_namespace().data
     deploy_id = "dep_" + secrets.token_hex(8)
     receipt = {"deployment": deploy_id, "project": contract.project, "repository": release.url,
                "ref": release.tag, "commit_sha": release.sha, "compartment": target, "region": config["region"],
                "tenancy": config["tenancy"], "inputs": public, "test_secrets": args.generate_test_secrets,
                "tags": {"deploy-studio-run": deploy_id, "deploy-studio-sha": release.sha}}
+    if contract.protected_wallet:
+        receipt["protected_wallet"] = True
+        receipt["tags"].update(project="cloudtechnext-launchpad", catalog_item=contract.project, deployment=deploy_id)
     prepare = contract.hook("prepare")
     if prepare.get("owned_container_repository"):
         receipt["owned_container_repository"] = {
@@ -317,6 +348,8 @@ def plan(args, release, contract, folder, config):
     common = {"tenancy_ocid": config["tenancy"], "compartment_ocid": target["id"], "region": config["region"],
               "objectstorage_namespace": namespace, "deployment_suffix": deploy_id[-8:], "source_commit_sha": release.sha}
     variables.update({key: value for key, value in common.items() if key in contract.declared})
+    if contract.protected_wallet:
+        variables.update({key: private[key] for key in WALLET_VARIABLES})
     client = oci.resource_manager.ResourceManagerClient(config)
     stack = client.create_stack(models.CreateStackDetails(
         compartment_id=target["id"], display_name=f"ctn-direct-{deploy_id[-8:]}",
@@ -333,7 +366,10 @@ def plan(args, release, contract, folder, config):
     write_json(receipt_path, receipt)
     show({"plan_job": job.id})
     required_success(wait(client, job.id, args.timeout), "PLAN")
-    show({"plan_actions": plan_summary(client, job.id)})
+    data = plan_data(client, job.id)
+    if contract.protected_wallet and not args.generate_test_secrets:
+        require_matching_plan_secrets(data, private)
+    show({"plan_actions": plan_actions(data)})
 
 
 def checked_stack(config, receipt):
@@ -372,15 +408,21 @@ def approved_plan(args, receipt, client):
 
 def apply(args, receipt, config, client):
     identifier = approved_plan(args, receipt, client)
-    show({"plan_actions": plan_summary(client, identifier)})
+    data = plan_data(client, identifier)
+    show({"plan_actions": plan_actions(data)})
     with source_scratch() as temp:
         folder = Path(temp)
         release = Release(receipt["repository"], receipt["ref"], folder)
         if release.sha != receipt["commit_sha"]:
             raise ValueError("The release tag changed after PLAN.")
         contract = Contract(release.root)
-        contract.check_supported()
+        contract.check_supported(allow_protected_wallet=receipt.get("protected_wallet") is True)
         _, private, _ = contract.inputs(receipt["inputs"], prompt_secret)
+        files = None
+        if contract.protected_wallet:
+            require_matching_plan_secrets(data, private)
+            files = runtime_files(args)
+            run_hook(contract, release, folder, config, "post_apply", {}, {}, protected_files=files, verify_runtime=True)
         if contract.hook("post_apply"):
             for asset in contract.hook("post_apply").get("release_assets", []):
                 if asset.get("download"):
@@ -396,11 +438,15 @@ def apply(args, receipt, config, client):
         write_json(args.receipt, receipt)
         required_success(wait(client, apply_job.id, args.timeout), "APPLY")
         if contract.hook("post_apply"):
-            state = download_json(client.get_stack_tf_state(receipt["stack"]))
+            if files is not None:
+                state = download_json(client.get_job_tf_state(apply_job.id))
+                files["DEPLOY_STUDIO_ADB_WALLET"] = wallet_from_state(state)
+            else:
+                state = download_json(client.get_stack_tf_state(receipt["stack"]))
             outputs = {key: value["value"] for key, value in state["outputs"].items()
                        if key in contract.manifest["outputs"]}
             context = {**context_for(receipt), "compartment": receipt["compartment"], "terraform_outputs": outputs}
-            run_hook(contract, release, folder, config, "post_apply", context, private)
+            run_hook(contract, release, folder, config, "post_apply", context, private, protected_files=files)
             receipt["post_apply"] = "succeeded"
             write_json(args.receipt, receipt)
             show({"post_apply": "SUCCEEDED"})
@@ -433,9 +479,14 @@ def parser():
     plan_command.add_argument("--inputs", type=Path)
     plan_command.add_argument("--prepare-release", action="store_true")
     plan_command.add_argument("--generate-test-secrets", action="store_true")
+    plan_command.add_argument("--allow-resource-manager-secrets", action="store_true",
+                              help="Allow this supported wallet release to send sensitive variables to Resource Manager.")
     plan_command.add_argument("--timeout", type=int, default=900)
     apply_command = commands.choices["apply"]
     apply_command.add_argument("--approve-plan", required=True)
+    for command in (plan_command, apply_command):
+        command.add_argument("--runtime-oci-identity", type=Path)
+        command.add_argument("--runtime-oci-key", type=Path)
     apply_command.add_argument("--timeout", type=int, default=900)
     return cli
 
@@ -463,7 +514,7 @@ def run_release_command(args):
         else:
             if not SHA.fullmatch(args.trust_source) or args.trust_source != release.sha:
                 raise ValueError("Review the source and supply its exact commit SHA with --trust-source.")
-            contract.check_supported()
+            contract.check_supported(allow_protected_wallet=args.allow_resource_manager_secrets)
             plan(args, release, contract, folder, credentials(args))
 
 

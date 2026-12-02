@@ -17,7 +17,7 @@ El plugin crea `.oci-deploy-studio/` cuando necesita archivos de trabajo. Usa `t
 4. Devuelve el ID del job y las acciones del PLAN. `status --receipt <recibo.json>` consulta los jobs del stack. Para una solicitud de PLAN, termina aquí.
 5. Para un APPLY explícitamente autorizado después de revisar ese PLAN, ejecuta `apply --receipt <recibo.json> --approve-plan <OCID-del-PLAN>` con el mismo perfil y región. La CLI usa el plan exacto, sigue el job y ejecuta el hook de posdespliegue cuando la release lo declara. Ante una interrupción, consulta el estado. Evita lanzar otro APPLY como recuperación de un job enviado o de un hook fallido.
 
-El flujo actual admite compartimentos existentes, hooks Python y releases públicas con manifiesto v2. Las releases que necesitan archivos o wallet, credenciales empaquetadas o transformaciones de secretos en Terraform requieren la modalidad web. Para usar AI Cloud Tech Next como interfaz, invoca [la skill web](../oci-deploy-studio/SKILL.md).
+El flujo admite compartimentos existentes y releases públicas con manifiesto v2. Select AI Analyzer admite [el wallet generado por OCI y el runtime dedicado](#select-ai-analyzer-con-wallet-generado-por-oci) en su contrato protegido. Los paquetes con credenciales OCI, wallets adjuntos o archivos genéricos requieren la modalidad web. Para usar AI Cloud Tech Next como interfaz, invoca [la skill web](../oci-deploy-studio/SKILL.md).
 
 ## Inventario de compartimentos para selectores
 
@@ -59,4 +59,18 @@ Desde la raíz del repositorio, con las dependencias directas instaladas, ejecut
 python -B -m unittest discover -s tests -p test_compartment_inventory.py -v
 ```
 
-Este selector solo cubre la elección del compartimento. Las restricciones del flujo directo para wallets y el envío de credenciales o secretos a Terraform siguen vigentes.
+Este selector solo cubre la elección del compartimento.
+
+## Select AI Analyzer con wallet generado por OCI
+
+Ejecuta el flujo protegido desde Linux con las dependencias directas instaladas. Usa el tag publicado que apunte al SHA endurecido y revisa ese código antes de pasar `--trust-source`. El PR #2 se verificó localmente en `33bae5cda296b9256ebb86ddb4e37056be671906`. El tag `v1.0.17` resuelve a otra revisión.
+
+Para PLAN, define los campos públicos del manifiesto y añade `--runtime-oci-identity <json-local>`, `--runtime-oci-key <pem-local>` y `--allow-resource-manager-secrets`. La identidad JSON contiene solo `user`, `tenancy` y `fingerprint`. Los archivos deben ser privados y pertenecer al ejecutor. El hook comprueba que el usuario y la clave de runtime sean distintos de los del operador y estén en la misma tenancy. Los tres secretos de aplicación se solicitan en una terminal local sin eco.
+
+Para una base nueva, envía los esquemas de demostración como una cadena de opciones declaradas separadas por comas, por ejemplo `"select_ai_grant_schemas": "SH_DEMO,FLEXCUBE_DEMO"`.
+
+Las contraseñas ADMIN y del wallet son las únicas entradas protegidas de este contrato que recibe Resource Manager. Deben estar declaradas `sensitive` en Terraform. Resource Manager puede conservarlas en sus variables, el plan y el estado. Autoriza el flag únicamente si el acceso a stacks y jobs está restringido a quienes pueden leer esos datos. El ZIP, el recibo, la salida de CLI y las respuestas de Paperclip deben quedar libres de estos secretos. La contraseña de aplicación se entrega únicamente al hook tras APPLY.
+
+Para APPLY, proporciona otra vez los archivos locales de runtime y usa `--approve-plan <OCID-del-PLAN>`. Vuelve a introducir los secretos en la terminal. El ejecutor contrasta las dos contraseñas de Terraform con el JSON del PLAN y se detiene si no puede verificarlas. Solo después envía el APPLY del PLAN exacto. Tras el APPLY, recupera del estado de ese job el wallet generado para la base de datos y lo entrega al hook en un archivo temporal privado. El contrato declara correo sin adjuntos. La CLI directa no incluye transporte de correo.
+
+El PLAN real requiere un tag publicado, un destino y perfil con los permisos del proyecto y Resource Manager, una región con el modelo de GenAI elegido, dos CIDR canónicos para SSH y la clave pública Ed25519 del usuario. Si se reutiliza una base, se necesita su OCID y su contraseña ADMIN real. Queda por comprobar en OCI que el API del PLAN permita verificar los valores protegidos y que el estado del APPLY incluya el wallet esperado. La prueba local usa un cliente simulado y comprueba el preflight de identidad del SHA endurecido con claves sintéticas.

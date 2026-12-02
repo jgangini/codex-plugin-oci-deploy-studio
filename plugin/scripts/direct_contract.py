@@ -8,6 +8,7 @@ import secrets
 import zipfile
 
 from direct_release import worktree_path
+from direct_protected import RUNTIME_FILES, WALLET_VARIABLES, require_sensitive_variables
 
 NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 VARIABLE = re.compile(r'^\s*variable\s+"([A-Za-z_][A-Za-z0-9_]*)"\s*\{', re.M)
@@ -43,24 +44,55 @@ class Contract:
         if not self.declared:
             raise ValueError("Terraform root does not declare input variables.")
 
-    def check_supported(self):
+    @property
+    def protected_wallet(self):
+        return (self.project == "select-ai-analyzer"
+                and self.manifest["capabilities"].get("existing_database_wallet") == "oci_generated")
+
+    def check_supported(self, *, allow_protected_wallet=False):
         manifest = self.manifest
         if "existing" not in manifest["capabilities"]["compartment_modes"]:
             raise ValueError("Direct execution requires a release supporting an existing compartment.")
-        if (manifest["terraform"].get("package_oci_credentials", True)
-                or manifest["form"].get("files")
-                or manifest.get("post_apply", {}).get("file_inputs")
-                or manifest["capabilities"].get("existing_database_wallet", "none") != "none"):
+        if manifest["terraform"].get("package_oci_credentials", True) or self.hook("post_apply").get("file_inputs"):
             raise ValueError("This release requires packaged credentials or file/wallet inputs.")
+        if self.protected_wallet:
+            if not allow_protected_wallet:
+                raise ValueError("Review Resource Manager access and pass --allow-resource-manager-secrets.")
+            self.check_protected_wallet()
+        elif manifest["form"].get("files") or manifest["capabilities"].get("existing_database_wallet", "none") != "none":
+            raise ValueError("This release requires unsupported file/wallet inputs.")
         self.check_fields()
         self.check_hooks()
 
+    def check_protected_wallet(self):
+        fields = self.manifest["form"].get("files", [])
+        actual = {field["name"]: (field.get("environment"), field.get("max_bytes"), field.get("required"))
+                  for field in fields}
+        expected = {name: (environment, maximum, True) for name, (environment, maximum) in RUNTIME_FILES.items()}
+        if (len(fields) != len(expected) or actual != expected
+                or not self.hook("post_apply").get("requires_oci_credentials")
+                or self.hook("preflight").get("secret_inputs")
+                or "autonomous_database_id" not in self.manifest["outputs"]
+                or (self.manifest.get("email") or {}).get("attachments")):
+            raise ValueError("Unsupported protected runtime or wallet contract.")
+        secret_variables = {name for name, field in self.fields.items() if field.get("secret") and name in self.declared}
+        if (secret_variables != WALLET_VARIABLES
+                or any(not self.fields[name].get("required") or self.fields[name].get("visible_when")
+                       or self.fields[name].get("transform", "none") != "none" for name in WALLET_VARIABLES)):
+            raise ValueError("Unexpected protected Terraform variables.")
+        if not WALLET_VARIABLES.issubset(self.hook("post_apply").get("secret_inputs", [])):
+            raise ValueError("The post-apply hook must declare the protected database inputs.")
+        require_sensitive_variables(self.terraform)
+
     def check_fields(self):
         for name, field in self.fields.items():
+            supported_multi = (self.protected_wallet and name == "select_ai_grant_schemas"
+                               and field["type"] == "select" and field.get("options") and not field.get("secret"))
             if (field.get("transform", "none") not in {"none", "database_profile"}
-                    or field.get("multiple") or field["type"] not in {"text", "password", "select", "number", "boolean"}):
+                    or (field.get("multiple") and not supported_multi)
+                    or field["type"] not in {"text", "password", "select", "number", "boolean"}):
                 raise ValueError(f"Unsupported field in direct execution: {name}")
-            if field.get("secret") and name in self.declared:
+            if field.get("secret") and name in self.declared and not (self.protected_wallet and name in WALLET_VARIABLES):
                 raise ValueError(f"Direct execution does not send secret Terraform variable {name} to the stack.")
 
     def check_hooks(self):
@@ -87,7 +119,7 @@ class Contract:
     def options(self):
         return [
             {key: value for key, value in field.items()
-             if key in {"name", "type", "label", "required", "options", "options_source",
+             if key in {"name", "type", "label", "required", "options", "options_source", "multiple",
                         "options_parent", "visible_when", "secret", "default"}
              and (key != "default" or not field.get("secret"))}
             for field in self.fields.values()
@@ -184,6 +216,9 @@ def validate_value(field, raw):
         raise ValueError(f"Invalid length for {name}.")
     if field.get("pattern") and not re.fullmatch(field["pattern"], value):
         raise ValueError(f"Invalid format for {name}.")
-    if field.get("options") and value not in {option["value"] for option in field["options"]}:
-        raise ValueError(f"Select one of the declared options for {name}.")
+    if field.get("options"):
+        selected = value.split(",") if field.get("multiple") else [value]
+        if (len(selected) != len(set(selected))
+                or set(selected) - {option["value"] for option in field["options"]}):
+            raise ValueError(f"Select valid options for {name}.")
     return value

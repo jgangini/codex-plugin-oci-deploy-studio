@@ -97,12 +97,57 @@ def compartment(config, selector):
     return {"id": records[0].id, "name": records[0].name}
 
 
+def accessible_compartments(identity, tenancy):
+    return list_call_get_all_results(
+        identity.list_compartments, tenancy, compartment_id_in_subtree=True,
+        access_level="ACCESSIBLE", lifecycle_state="ACTIVE",
+    ).data
+
+
+def compartment_inventory(config):
+    identity = oci.identity.IdentityClient(config)
+    tenancy = config["tenancy"]
+    items = {
+        item.id: {"value": item.id, "label": item.name, "parentValue": item.compartment_id}
+        for item in accessible_compartments(identity, tenancy)
+        if item.id and item.name and item.lifecycle_state == "ACTIVE" and item.is_accessible is not False
+    }
+    try:
+        tenancy_name = (identity.get_tenancy(tenancy).data.name or "").strip()
+    except oci.exceptions.ServiceError as exc:
+        if exc.status not in {403, 404}:
+            raise
+    else:
+        label = f"Root tenancy ({tenancy_name})" if tenancy_name else "Root tenancy"
+        items[tenancy] = {"value": tenancy, "label": label, "parentValue": None}
+
+    for item in items.values():
+        if item["parentValue"] not in items:
+            item["parentValue"] = None
+
+    for item in items.values():
+        path = [item["label"]]
+        seen = {item["value"]}
+        parent = item["parentValue"]
+        while parent is not None:
+            if parent in seen:
+                raise ValueError("OCI returned a cycle in the compartment hierarchy.")
+            seen.add(parent)
+            path.append(items[parent]["label"])
+            parent = items[parent]["parentValue"]
+        item["path"] = list(reversed(path))
+
+    ordered = sorted(items.values(), key=lambda item: (tuple(label.casefold() for label in item["path"]), item["value"]))
+    return {"region": config["region"], "items": ordered}
+
+
 def inventory(args, config):
+    if args.compartments_json:
+        if args.vcn:
+            raise ValueError("--compartments-json cannot be combined with --vcn.")
+        return compartment_inventory(config)
     if not args.compartment:
-        result = list_call_get_all_results(
-            oci.identity.IdentityClient(config).list_compartments, config["tenancy"],
-            compartment_id_in_subtree=True, access_level="ACCESSIBLE", lifecycle_state="ACTIVE",
-        ).data
+        result = accessible_compartments(oci.identity.IdentityClient(config), config["tenancy"])
         return [{"id": item.id, "name": item.name} for item in result]
     target = compartment(config, args.compartment)
     network = oci.core.VirtualNetworkClient(config)
@@ -377,7 +422,10 @@ def parser():
         if name != "inventory":
             command.add_argument("--receipt", type=Path, required=name != "plan")
     inventory_command = commands.choices["inventory"]
-    inventory_command.add_argument("--compartment")
+    compartment_mode = inventory_command.add_mutually_exclusive_group()
+    compartment_mode.add_argument("--compartment")
+    compartment_mode.add_argument("--compartments-json", action="store_true",
+                                  help="List the compartment hierarchy as JSON for a local selector.")
     inventory_command.add_argument("--vcn")
     plan_command = commands.choices["plan"]
     plan_command.add_argument("--compartment", required=True)

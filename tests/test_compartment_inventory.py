@@ -1,7 +1,9 @@
 import io
 import json
 from contextlib import redirect_stdout
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 import sys
 import unittest
 from unittest.mock import Mock, call, patch
@@ -117,4 +119,40 @@ class CompartmentInventoryTest(unittest.TestCase):
         self.assertEqual(error.exception.code, 2)
         with self.assertRaisesRegex(ValueError, "cannot be combined with --vcn"):
             self.run_inventory("--compartments-json", "--vcn", "vcn-demo")
+        self.client.assert_not_called()
+
+    def test_form_options_only_returns_available_databases_in_the_selected_compartment(self):
+        def database(value, state):
+            return SimpleNamespace(id=value, lifecycle_state=state, display_name="Demo", db_name="DEMO",
+                                   db_workload="OLTP", db_version="26ai")
+
+        with (patch.object(studio_direct, "compartment", return_value={"id": "selected"}) as resolve,
+              patch.object(studio_direct.oci.database, "DatabaseClient") as client,
+              patch.object(studio_direct, "list_call_get_all_results",
+                           return_value=page([database("available", "AVAILABLE"), database("stopped", "STOPPED")])) as query):
+            result = self.run_inventory("--form-options", "oci_available_autonomous_databases", "--compartment", "Lab")
+        self.assertEqual(result["items"], [{"value": "available", "label": "Demo · Transaction Processing · 26ai"}])
+        self.assertEqual(result["source"], "oci_available_autonomous_databases")
+        self.assertEqual(result["region"], CONFIG["region"])
+        resolve.assert_called_once_with(CONFIG, "Lab")
+        query.assert_called_once_with(client.return_value.list_autonomous_databases,
+                                      compartment_id="selected", lifecycle_state="AVAILABLE")
+
+    def test_form_options_only_returns_active_on_demand_base_chat_models(self):
+        def model(value, **updates):
+            fields = {"id": value, "lifecycle_state": "ACTIVE", "type": "BASE", "capabilities": ["CHAT"],
+                      "base_model_id": None, "compartment_id": None, "time_deprecated": None,
+                      "time_on_demand_retired": None, "display_name": value, "version": "", "vendor": "Demo"}
+            return SimpleNamespace(**{**fields, **updates})
+
+        data = SimpleNamespace(items=[
+            model("available"), model("retired", time_on_demand_retired=datetime.now(timezone.utc) - timedelta(days=1)),
+            model("custom", type="CUSTOM"), model("embed", capabilities=["TEXT_EMBEDDINGS"]),
+        ])
+        with (patch.object(studio_direct.oci.generative_ai, "GenerativeAiClient") as client,
+              patch.object(studio_direct, "list_call_get_all_results", return_value=page(data)) as query):
+            result = self.run_inventory("--form-options", "oci_genai_chat_models")
+        self.assertEqual(result["items"], [{"value": "available", "label": "available · Demo"}])
+        query.assert_called_once_with(client.return_value.list_models, CONFIG["tenancy"],
+                                      capability=["CHAT"], lifecycle_state="ACTIVE")
         self.client.assert_not_called()

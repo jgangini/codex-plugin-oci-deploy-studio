@@ -13,6 +13,13 @@ SHA = re.compile(r"[a-f0-9]{40}")
 REPOSITORY = re.compile(r"https://github\.com/([a-zA-Z0-9-]+/[a-zA-Z0-9_.-]+)")
 TAG = re.compile(r"v[0-9][a-zA-Z0-9.+-]{0,79}")
 MAX_SOURCE_BYTES = 64 * 1024**2
+REFERENCE_REPOSITORY = "https://github.com/jgangini/select-ai-analyzer"
+REFERENCE_TAG = "v1.0.17"
+REFERENCE_SHA = "4f0238c48f1d8db2b3c3cf20f5b4dbc01c8d4828"
+
+
+def analyzer_reference(release):
+    return (release.url, release.tag, release.sha) == (REFERENCE_REPOSITORY, REFERENCE_TAG, REFERENCE_SHA)
 
 
 class Release:

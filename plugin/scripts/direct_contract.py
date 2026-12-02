@@ -12,6 +12,11 @@ from direct_protected import RUNTIME_FILES, WALLET_VARIABLES, require_sensitive_
 
 NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 VARIABLE = re.compile(r'^\s*variable\s+"([A-Za-z_][A-Za-z0-9_]*)"\s*\{', re.M)
+PUBLIC_CONTROLS = {"oci_config", "oci_key", "oci_region", "existing_compartment"}
+PUBLIC_FIELD_PROPERTIES = {
+    "name", "type", "label", "required", "options", "options_source", "options_parent", "multiple",
+    "visible_when", "secret", "default", "min_length", "max_length", "pattern", "transform",
+}
 OCI_INPUTS = {
     "tenancy_ocid", "compartment_ocid", "region", "objectstorage_namespace",
     "deployment_suffix", "source_commit_sha",
@@ -84,6 +89,18 @@ class Contract:
             raise ValueError("The post-apply hook must declare the protected database inputs.")
         require_sensitive_variables(self.terraform)
 
+    def check_reference_plan(self):
+        manifest = self.manifest
+        if (not self.protected_wallet or "existing" not in manifest["capabilities"]["compartment_modes"]
+                or manifest["terraform"].get("package_oci_credentials", True)
+                or manifest["form"].get("files") or self.hook("preflight") or self.hook("prepare")):
+            raise ValueError("The reviewed reference PLAN requires a wallet manifest with no credential packaging or PLAN hooks.")
+        declared_secrets = {name for name in self.declared & self.fields.keys() if self.fields[name].get("secret")}
+        if declared_secrets != WALLET_VARIABLES:
+            raise ValueError("Unexpected Terraform secrets for the reviewed reference PLAN.")
+        self.check_fields()
+        require_sensitive_variables(self.terraform)
+
     def check_fields(self):
         for name, field in self.fields.items():
             supported_multi = (self.protected_wallet and name == "select_ai_grant_schemas"
@@ -125,6 +142,32 @@ class Contract:
             for field in self.fields.values()
         ]
 
+    def public_form(self, *, reference_plan=False):
+        form = self.manifest["form"]
+        files = [] if reference_plan else form.get("files", [])
+        public_fields = {name: field for name, field in self.fields.items()
+                         if not (reference_plan and field.get("secret"))}
+        allowed_items = {
+            "field": public_fields.keys(), "file": {file["name"] for file in files}, "control": PUBLIC_CONTROLS,
+        }
+        fields = []
+        for field in public_fields.values():
+            allowed = PUBLIC_FIELD_PROPERTIES - {"default", "options"} if field.get("secret") else PUBLIC_FIELD_PROPERTIES
+            fields.append({key: value for key, value in field.items() if key in allowed})
+        return {
+            "fields": fields,
+            "files": [{key: value for key, value in file.items()
+                       if key in {"name", "label", "required", "accept", "max_bytes", "visible_when"}}
+                      for file in files],
+            "groups": [
+                {"id": group["id"], "title": group["title"], "items": [
+                    {key: value for key, value in item.items() if key in {"kind", "name", "label", "span"}}
+                    for item in group.get("items", []) if item["name"] in allowed_items.get(item["kind"], ())
+                ]}
+                for group in form.get("groups", [])
+            ],
+        }
+
     def visible(self, name, values, chain=frozenset()):
         if name in chain or name not in self.fields:
             raise ValueError("Invalid field visibility dependency.")
@@ -134,12 +177,19 @@ class Contract:
         parent = guard["field"]
         return self.visible(parent, values, chain | {name}) and normalize(values.get(parent)) == guard["equals"]
 
-    def inputs(self, supplied, read_secret, *, test_secrets=False):
+    def require_active_secret_fields(self, effective, supplied):
+        active = {name for name, field in self.fields.items() if field.get("secret") and self.visible(name, effective)}
+        if set(supplied) != active:
+            raise ValueError("The protected PLAN file must contain exactly the active secret fields.")
+
+    def inputs(self, supplied, read_secret, *, test_secrets=False, secret_values=None):
         for name in supplied:
             if name not in self.fields or self.fields[name].get("secret"):
                 raise ValueError("Public inputs contain an unknown or secret field.")
         effective = {name: field.get("default") for name, field in self.fields.items()}
         effective.update(supplied)
+        if secret_values is not None:
+            self.require_active_secret_fields(effective, secret_values)
         public, private, variables = {}, {}, {}
         for name, field in self.fields.items():
             if not self.visible(name, effective):
@@ -147,8 +197,8 @@ class Contract:
                     raise ValueError(f"Remove the inactive field: {name}")
                 continue
             is_secret = field.get("secret")
-            value = secret_value(field, effective, read_secret, test_secrets) if is_secret else effective[name]
-            value = validate_value(field, value)
+            value = (secret_value(field, effective, read_secret, test_secrets, secret_values)
+                     if is_secret else validate_value(field, effective[name]))
             if value is None:
                 continue
             if is_secret:
@@ -180,12 +230,21 @@ def normalize(raw):
     return str(raw) if raw is not None else ""
 
 
-def secret_value(field, effective, read_secret, test_secrets):
+def secret_value(field, effective, read_secret, test_secrets, secret_values=None):
+    if secret_values is not None:
+        try:
+            return validate_value(field, secret_values[field["name"]])
+        except ValueError:
+            raise ValueError("An active protected field has an invalid value.") from None
     if not test_secrets:
-        return read_secret(field["label"])
+        return validate_value(field, read_secret(field["label"]))
     guard = field.get("generate_password_when")
     if not field.get("generate_password") or (guard and normalize(effective.get(guard["field"])) != guard["equals"]):
         raise ValueError("The selected mode requires an existing secret. Use the protected prompt.")
+    return validate_value(field, synthetic_secret())
+
+
+def synthetic_secret():
     return f"Aa1#{secrets.token_hex(8)}"
 
 

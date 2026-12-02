@@ -2,6 +2,8 @@
 
 import argparse
 import configparser
+from contextlib import contextmanager
+from datetime import datetime, timezone
 from getpass import getpass
 import io
 import json
@@ -21,15 +23,21 @@ import httpx
 from oci.pagination import list_call_get_all_results
 from oci.resource_manager import models
 
-from direct_contract import Contract
+from direct_contract import Contract, synthetic_secret
 from direct_protected import (
-    WALLET_VARIABLES, private_bytes, require_matching_plan_secrets, runtime_files, stage_bytes, wallet_from_state,
+    WALLET_VARIABLES, private_bytes, read_plan_secrets, require_matching_plan_secrets, runtime_files, stage_bytes,
+    staged_operator_config, wallet_from_state,
 )
-from direct_release import Release, SHA
+from direct_release import REFERENCE_SHA, Release, SHA, analyzer_reference
 
 WORK_DIRECTORY = ".oci-deploy-studio"
 TERMINAL = {"SUCCEEDED", "FAILED", "CANCELED"}
 PROFILE_FIELDS = ("tenancy", "user", "fingerprint", "region", "key_file", "pass_phrase")
+RESOURCE_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_-]{0,127}")
+RESOURCE_ACTIONS = frozenset({"create", "read", "update", "delete", "forget"})
+MAX_PLAN_RESOURCES = 100
+FORM_OPTION_SOURCES = {"oci_available_autonomous_databases", "oci_genai_chat_models"}
+PLAN_ONLY_TAG = "deploy-studio-plan-only"
 
 
 def show(value):
@@ -82,6 +90,15 @@ def credentials(args):
         config["region"] = args.region
     oci.config.validate_config(config)
     return config
+
+
+@contextmanager
+def operator_credentials(args):
+    if not getattr(args, "operator_key", None):
+        yield credentials(args)
+        return
+    with staged_operator_config(Path(args.config), args.operator_key, args.profile) as config:
+        yield credentials(argparse.Namespace(config=config, profile="DEFAULT", region=args.region))
 
 
 def compartment(config, selector):
@@ -149,7 +166,11 @@ def inventory(args, config):
     if args.compartments_json:
         if args.vcn:
             raise ValueError("--compartments-json cannot be combined with --vcn.")
+        if args.form_options:
+            raise ValueError("--compartments-json cannot be combined with --form-options.")
         return compartment_inventory(config)
+    if args.form_options:
+        return form_options(args, config)
     if not args.compartment:
         result = accessible_compartments(oci.identity.IdentityClient(config), config["tenancy"])
         return [{"id": item.id, "name": item.name} for item in result]
@@ -163,6 +184,49 @@ def inventory(args, config):
     ).data
     return [{"id": item.id, "name": item.display_name, "cidr": item.cidr_block}
             for item in result if item.prohibit_public_ip_on_vnic]
+
+
+def available_databases(config, target):
+    client = oci.database.DatabaseClient(config)
+    databases = list_call_get_all_results(client.list_autonomous_databases,
+                                         compartment_id=target, lifecycle_state="AVAILABLE").data
+    workloads = {"DW": "Lakehouse", "LH": "Lakehouse", "OLTP": "Transaction Processing"}
+    return [{"value": db.id, "label": f"{db.display_name or db.db_name or db.id} · {workloads[db.db_workload]} · {db.db_version}"}
+            for db in databases if db.id and db.lifecycle_state == "AVAILABLE" and db.db_workload in workloads
+            and db.db_version in {"19c", "23ai", "26ai"}]
+
+
+def active_chat_models(config):
+    client = oci.generative_ai.GenerativeAiClient(config)
+    data = list_call_get_all_results(client.list_models, config["tenancy"],
+                                     capability=["CHAT"], lifecycle_state="ACTIVE").data
+    now = datetime.now(timezone.utc)
+    items = []
+    for model in getattr(data, "items", data):
+        retired = model.time_on_demand_retired
+        if retired is not None and retired.tzinfo is None:
+            retired = retired.replace(tzinfo=timezone.utc)
+        if (not model.id or model.lifecycle_state != "ACTIVE" or model.type != "BASE"
+                or "CHAT" not in (model.capabilities or []) or model.base_model_id or model.compartment_id
+                or model.time_deprecated or (retired and retired <= now)):
+            continue
+        label = " · ".join(filter(None, (model.display_name or model.id, model.version, model.vendor)))
+        items.append({"value": model.id, "label": label})
+    return items
+
+
+def form_options(args, config):
+    source = args.form_options
+    if args.vcn:
+        raise ValueError("--form-options cannot be combined with --vcn.")
+    if source == "oci_available_autonomous_databases":
+        if not args.compartment:
+            raise ValueError("Autonomous Database options require --compartment.")
+        items = available_databases(config, compartment(config, args.compartment)["id"])
+    else:
+        items = active_chat_models(config)
+    return {"region": config["region"], "source": source,
+            "items": sorted(items, key=lambda item: (item["label"].casefold(), item["value"]))}
 
 
 def write_json(path, value, *, exclusive=False):
@@ -296,19 +360,68 @@ def plan_actions(data):
     return counts
 
 
+def visible_change_actions(actions):
+    return (isinstance(actions, list) and 1 <= len(actions) <= 2
+            and all(isinstance(action, str) and action in RESOURCE_ACTIONS for action in actions))
+
+
+def plan_resources(data):
+    resources = []
+    for change in data.get("resource_changes", []):
+        kind, name = change.get("type"), change.get("name")
+        actions = change["change"]["actions"]
+        if (not all(isinstance(value, str) and RESOURCE_IDENTIFIER.fullmatch(value) for value in (kind, name))
+                or not visible_change_actions(actions)):
+            continue
+        resources.append({"type": kind, "name": name, "actions": actions})
+        if len(resources) == MAX_PLAN_RESOURCES:
+            break
+    return resources
+
+
 def context_for(receipt):
     return {"schema_version": 1, "deployment_id": receipt["deployment"], "project_id": receipt["project"],
             "source": {key: receipt[key] for key in ("repository", "ref", "commit_sha")},
             "region": receipt["region"], "compartment_mode": "existing", "inputs": receipt["inputs"]}
 
 
-def plan(args, release, contract, folder, config):
+def protected_plan_values(args, contract):
+    if not args.secrets_file:
+        return None
+    if not contract.protected_wallet or not args.allow_resource_manager_secrets:
+        raise ValueError("The protected PLAN secret file requires an opted-in protected wallet release.")
+    return read_plan_secrets(args.secrets_file)
+
+
+def plan_inputs(args, contract, reference_plan):
+    supplied = read_object(args.inputs) if args.inputs else {}
+    if reference_plan:
+        return contract.inputs(supplied, lambda _: synthetic_secret())
+    return contract.inputs(supplied, prompt_secret, test_secrets=args.generate_test_secrets,
+                           secret_values=protected_plan_values(args, contract))
+
+
+def show_plan_result(client, receipt, private, timeout):
+    job_id = receipt["plan_job"]
+    finished = wait(client, job_id, timeout)
+    required_success(finished, "PLAN")
+    if finished.stack_id != receipt["stack"]:
+        raise ValueError("Resource Manager returned a PLAN for a different stack.")
+    data = plan_data(client, job_id)
+    if receipt.get("protected_wallet") and not receipt["test_secrets"]:
+        require_matching_plan_secrets(data, private)
+    result = {"plan_actions": plan_actions(data), "plan_resources": plan_resources(data)}
+    if receipt.get("plan_only"):
+        result["plan_only"] = True
+    show(result)
+
+
+def plan(args, release, contract, folder, config, *, reference_plan=False):
     if contract.hook("prepare") and not args.prepare_release:
         raise ValueError("This release requires preparation before PLAN. Review its effects and pass --prepare-release explicitly.")
+    public, private, variables = plan_inputs(args, contract, reference_plan)
     target = compartment(config, args.compartment)
-    supplied = read_object(args.inputs) if args.inputs else {}
-    public, private, variables = contract.inputs(supplied, prompt_secret, test_secrets=args.generate_test_secrets)
-    files = runtime_files(args) if contract.protected_wallet else None
+    files = runtime_files(args) if contract.protected_wallet and not reference_plan else None
     if files is not None:
         run_hook(contract, release, folder, config, "post_apply", {}, {}, protected_files=files, verify_runtime=True)
     namespace = oci.object_storage.ObjectStorageClient(config).get_namespace().data
@@ -317,7 +430,10 @@ def plan(args, release, contract, folder, config):
                "ref": release.tag, "commit_sha": release.sha, "compartment": target, "region": config["region"],
                "tenancy": config["tenancy"], "inputs": public, "test_secrets": args.generate_test_secrets,
                "tags": {"deploy-studio-run": deploy_id, "deploy-studio-sha": release.sha}}
-    if contract.protected_wallet:
+    if reference_plan:
+        receipt["plan_only"] = True
+        receipt["tags"][PLAN_ONLY_TAG] = "true"
+    elif contract.protected_wallet:
         receipt["protected_wallet"] = True
         receipt["tags"].update(project="cloudtechnext-launchpad", catalog_item=contract.project, deployment=deploy_id)
     prepare = contract.hook("prepare")
@@ -332,7 +448,8 @@ def plan(args, release, contract, folder, config):
     show({key: receipt[key] for key in ("project", "ref", "commit_sha", "region", "compartment", "inputs")})
     context = context_for(receipt)
     preflight = contract.hook("preflight")
-    result = run_hook(contract, release, folder, config, "preflight", {**context, "compartment": target["id"]}, private)
+    result = (run_hook(contract, release, folder, config, "preflight", {**context, "compartment": target["id"]}, private)
+              if preflight else {})
     derived = result.get("inputs", {})
     if (set(derived) - set(preflight.get("output_inputs", [])) or set(derived) & variables.keys()
             or any(not isinstance(value, str) for value in derived.values())):
@@ -343,10 +460,12 @@ def plan(args, release, contract, folder, config):
     if "owned_container_repository" in receipt:
         prepare_context["owned_container_repository"] = receipt["owned_container_repository"]
         show({"preparation_repository": receipt["owned_container_repository"]["name"]})
-    result = run_hook(contract, release, folder, config, "prepare", prepare_context, {})
+    result = run_hook(contract, release, folder, config, "prepare", prepare_context, {}) if prepare else {}
     variables.update(prepared_variables(contract, result))
     common = {"tenancy_ocid": config["tenancy"], "compartment_ocid": target["id"], "region": config["region"],
               "objectstorage_namespace": namespace, "deployment_suffix": deploy_id[-8:], "source_commit_sha": release.sha}
+    if reference_plan:
+        common.update(source_repo_url=release.url, source_ref=release.tag)
     variables.update({key: value for key, value in common.items() if key in contract.declared})
     if contract.protected_wallet:
         variables.update({key: private[key] for key in WALLET_VARIABLES})
@@ -365,20 +484,19 @@ def plan(args, release, contract, folder, config):
     receipt["plan_job"] = job.id
     write_json(receipt_path, receipt)
     show({"plan_job": job.id})
-    required_success(wait(client, job.id, args.timeout), "PLAN")
-    data = plan_data(client, job.id)
-    if contract.protected_wallet and not args.generate_test_secrets:
-        require_matching_plan_secrets(data, private)
-    show({"plan_actions": plan_actions(data)})
+    show_plan_result(client, receipt, private, args.timeout)
 
 
-def checked_stack(config, receipt):
+def checked_stack(config, receipt, *, applying=False):
     if (config["tenancy"], config["region"]) != (receipt["tenancy"], receipt["region"]):
         raise ValueError("The OCI profile and region must match the saved receipt.")
     client = oci.resource_manager.ResourceManagerClient(config)
     stack = client.get_stack(receipt["stack"]).data
+    tags = stack.freeform_tags or {}
+    if applying and (tags.get(PLAN_ONLY_TAG) == "true" or tags.get("deploy-studio-sha") == REFERENCE_SHA):
+        raise ValueError("The reviewed Analyzer reference is restricted to PLAN.")
     if (stack.compartment_id != receipt["compartment"]["id"]
-            or any((stack.freeform_tags or {}).get(key) != value for key, value in receipt["tags"].items())):
+            or any(tags.get(key) != value for key, value in receipt["tags"].items())):
         raise ValueError("OCI stack does not match the saved deployment.")
     return client
 
@@ -390,6 +508,8 @@ def stack_jobs(client, receipt):
 
 
 def approved_plan(args, receipt, client):
+    if receipt.get("plan_only") or receipt.get("commit_sha") == REFERENCE_SHA:
+        raise ValueError("The reviewed Analyzer reference is restricted to PLAN.")
     identifier = receipt["plan_job"]
     if receipt["test_secrets"] or args.approve_plan != identifier:
         raise ValueError("Apply requires approval of this exact non-test PLAN job.")
@@ -460,11 +580,15 @@ def parser():
         command.add_argument("repository")
         command.add_argument("tag")
     commands.choices["download"].add_argument("destination", type=Path)
+    commands.choices["inspect"].add_argument("--form-json", action="store_true",
+                                             help="Show the public form contract for this release.")
     for name in ("inventory", "plan", "status", "apply"):
         command = commands.choices.get(name) or commands.add_parser(name)
         command.add_argument("--config", default="~/.oci/config")
         command.add_argument("--profile", default="DEFAULT")
         command.add_argument("--region")
+        if name != "apply":
+            command.add_argument("--operator-key", type=Path, help="Uploaded operator PEM for a private Linux run.")
         if name != "inventory":
             command.add_argument("--receipt", type=Path, required=name != "plan")
     inventory_command = commands.choices["inventory"]
@@ -472,13 +596,19 @@ def parser():
     compartment_mode.add_argument("--compartment")
     compartment_mode.add_argument("--compartments-json", action="store_true",
                                   help="List the compartment hierarchy as JSON for a local selector.")
+    inventory_command.add_argument("--form-options", choices=sorted(FORM_OPTION_SOURCES))
     inventory_command.add_argument("--vcn")
     plan_command = commands.choices["plan"]
     plan_command.add_argument("--compartment", required=True)
     plan_command.add_argument("--trust-source", required=True)
     plan_command.add_argument("--inputs", type=Path)
     plan_command.add_argument("--prepare-release", action="store_true")
-    plan_command.add_argument("--generate-test-secrets", action="store_true")
+    secret_source = plan_command.add_mutually_exclusive_group()
+    secret_source.add_argument("--generate-test-secrets", action="store_true")
+    secret_source.add_argument("--secrets-file", type=Path,
+                               help="Read active secret fields from a private JSON file on the Linux executor.")
+    secret_source.add_argument("--reference-plan", action="store_true",
+                               help="Plan the reviewed Select AI Analyzer v1.0.17 with disposable database inputs.")
     plan_command.add_argument("--allow-resource-manager-secrets", action="store_true",
                               help="Allow this supported wallet release to send sensitive variables to Resource Manager.")
     plan_command.add_argument("--timeout", type=int, default=900)
@@ -500,6 +630,38 @@ def download_project(release, destination):
     show({"destination": str(destination), "repository": release.url, "ref": release.tag, "commit_sha": release.sha})
 
 
+def inspect_release(release, contract, form_json):
+    if not form_json:
+        return {"project": contract.project, "commit_sha": release.sha, "fields": contract.options(),
+                "hooks": {name: contract.hook(name).get("entrypoint") for name in ("preflight", "prepare", "post_apply")},
+                "assets": sorted(release.assets)}
+    reference_plan = analyzer_reference(release)
+    modes = [mode for mode in contract.manifest["capabilities"]["compartment_modes"] if mode == "existing"]
+    return {"schema_version": 1, "manifest_version": 2, "project": contract.project,
+            "repository": release.url, "ref": release.tag, "commit_sha": release.sha,
+            "form": contract.public_form(reference_plan=reference_plan),
+            "plan": {"compartment_modes": modes, "reference_plan_only": reference_plan,
+                     "protected_wallet": contract.protected_wallet and not reference_plan,
+                     "inventory_sources": sorted(FORM_OPTION_SOURCES)}}
+
+
+def check_plan_source(args, release, contract):
+    if not SHA.fullmatch(args.trust_source) or args.trust_source != release.sha:
+        raise ValueError("Review the source and supply its exact commit SHA with --trust-source.")
+    is_reference = analyzer_reference(release)
+    if args.reference_plan:
+        if not is_reference:
+            raise ValueError("Reference PLAN requires the reviewed Select AI Analyzer v1.0.17 release and SHA.")
+        extra = (args.allow_resource_manager_secrets, args.prepare_release, args.runtime_oci_identity, args.runtime_oci_key)
+        if not args.operator_key or any(extra):
+            raise ValueError("Reference PLAN requires the uploaded operator key and public inputs only.")
+        contract.check_reference_plan()
+    else:
+        if is_reference:
+            raise ValueError("Use --reference-plan for the reviewed Select AI Analyzer v1.0.17 release.")
+        contract.check_supported(allow_protected_wallet=args.allow_resource_manager_secrets)
+
+
 def run_release_command(args):
     with source_scratch() as temp:
         folder = Path(temp)
@@ -508,31 +670,28 @@ def run_release_command(args):
         if args.command == "download":
             download_project(release, args.destination)
         elif args.command == "inspect":
-            show({"project": contract.project, "commit_sha": release.sha, "fields": contract.options(),
-                  "hooks": {name: contract.hook(name).get("entrypoint") for name in ("preflight", "prepare", "post_apply")},
-                  "assets": sorted(release.assets)})
+            show(inspect_release(release, contract, args.form_json))
         else:
-            if not SHA.fullmatch(args.trust_source) or args.trust_source != release.sha:
-                raise ValueError("Review the source and supply its exact commit SHA with --trust-source.")
-            contract.check_supported(allow_protected_wallet=args.allow_resource_manager_secrets)
-            plan(args, release, contract, folder, credentials(args))
+            check_plan_source(args, release, contract)
+            with operator_credentials(args) as config:
+                plan(args, release, contract, folder, config, reference_plan=args.reference_plan)
 
 
 def main(args):
     if args.command in {"inspect", "download", "plan"}:
         run_release_command(args)
         return
-    config = credentials(args)
-    if args.command == "inventory":
-        show(inventory(args, config))
-        return
-    receipt = read_object(args.receipt)
-    client = checked_stack(config, receipt)
-    if args.command == "status":
-        show({"jobs": [{"job_id": job.id, "operation": job.operation, "status": job.lifecycle_state}
-                       for job in stack_jobs(client, receipt)], "post_apply": receipt.get("post_apply")})
-    else:
-        apply(args, receipt, config, client)
+    with operator_credentials(args) as config:
+        if args.command == "inventory":
+            show(inventory(args, config))
+            return
+        receipt = read_object(args.receipt)
+        client = checked_stack(config, receipt, applying=args.command == "apply")
+        if args.command == "status":
+            show({"jobs": [{"job_id": job.id, "operation": job.operation, "status": job.lifecycle_state}
+                           for job in stack_jobs(client, receipt)], "post_apply": receipt.get("post_apply")})
+        else:
+            apply(args, receipt, config, client)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 {
   "name": "codex-plugin-oci-deploy-studio",
-  "version": "0.4.12",
+  "version": "0.4.13-dev.1",
   "description": "Plugin para Codex que prepara proyectos OCI con Terraform, guía Deploy Studio y ejecuta PLAN y APPLY directamente en OCI Resource Manager.",
   "skills": "./skills/",
   "interface": {

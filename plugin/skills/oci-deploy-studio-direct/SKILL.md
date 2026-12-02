@@ -17,7 +17,7 @@ El plugin crea `.oci-deploy-studio/` cuando necesita archivos de trabajo. Usa `t
 4. Devuelve el ID del job y las acciones del PLAN. `status --receipt <recibo.json>` consulta los jobs del stack. Para una solicitud de PLAN, termina aquí.
 5. Para un APPLY explícitamente autorizado después de revisar ese PLAN, ejecuta `apply --receipt <recibo.json> --approve-plan <OCID-del-PLAN>` con el mismo perfil y región. La CLI usa el plan exacto, sigue el job y ejecuta el hook de posdespliegue cuando la release lo declara. Ante una interrupción, consulta el estado. Evita lanzar otro APPLY como recuperación de un job enviado o de un hook fallido.
 
-El flujo admite compartimentos existentes y releases públicas con manifiesto v2. Select AI Analyzer admite [el wallet generado por OCI y el runtime dedicado](#select-ai-analyzer-con-wallet-generado-por-oci) en su contrato protegido. Los paquetes con credenciales OCI, wallets adjuntos o archivos genéricos requieren la modalidad web. Para usar AI Cloud Tech Next como interfaz, invoca [la skill web](../oci-deploy-studio/SKILL.md).
+El flujo admite compartimentos existentes y releases públicas con manifiesto v2. El piloto de Select AI Analyzer usa [la release pública v1.0.17 exclusivamente para PLAN](#plan-de-referencia-de-select-ai-analyzer-v1017). Los paquetes con credenciales OCI, wallets adjuntos o archivos genéricos requieren la modalidad web. Para usar AI Cloud Tech Next como interfaz, invoca [la skill web](../oci-deploy-studio/SKILL.md).
 
 ## Inventario de compartimentos para selectores
 
@@ -63,9 +63,13 @@ Este selector solo cubre la elección del compartimento.
 
 ## Select AI Analyzer con wallet generado por OCI
 
-Ejecuta el flujo protegido desde Linux con las dependencias directas instaladas. Usa el tag publicado que apunte al SHA endurecido y revisa ese código antes de pasar `--trust-source`. El PR #2 se verificó localmente en `33bae5cda296b9256ebb86ddb4e37056be671906`. El tag `v1.0.17` resuelve a otra revisión.
+Esta modalidad se reserva para releases con identidad OCI de runtime dedicada. El PR #2 se verificó localmente en `33bae5cda296b9256ebb86ddb4e37056be671906`. El piloto usa solamente el tag público `v1.0.17` con su propio SHA y el modo de referencia descrito abajo.
 
-Para PLAN, define los campos públicos del manifiesto y añade `--runtime-oci-identity <json-local>`, `--runtime-oci-key <pem-local>` y `--allow-resource-manager-secrets`. La identidad JSON contiene solo `user`, `tenancy` y `fingerprint`. Los archivos deben ser privados y pertenecer al ejecutor. El hook comprueba que el usuario y la clave de runtime sean distintos de los del operador y estén en la misma tenancy. Los tres secretos de aplicación se solicitan en una terminal local sin eco.
+Para PLAN, define los campos públicos del manifiesto y añade `--runtime-oci-identity <json-local>`, `--runtime-oci-key <pem-local>` y `--allow-resource-manager-secrets`. La identidad JSON contiene solo `user`, `tenancy` y `fingerprint`. Los archivos deben ser privados y pertenecer al ejecutor. El hook comprueba que el usuario y la clave de runtime sean distintos de los del operador y estén en la misma tenancy. La CLI solicita los secretos en una terminal local sin eco de forma predeterminada.
+
+Para un ejecutor Linux sin terminal, PLAN admite `--secrets-file <ruta-absoluta>` con el consentimiento anterior. Entrega un archivo regular propiedad del UID del ejecutor, de permisos `0600` o `0400`, de hasta 16 KiB y sin un enlace simbólico como archivo final. Usa un objeto JSON UTF-8 con una cadena por cada ID de campo secreto activo del manifiesto. En el SHA del PR #2 son `autonomous_database_admin_password`, `autonomous_database_wallet_password` y `autonomous_database_developer_password`. El supervisor del ejecutor crea el archivo en un directorio privado y lo elimina al terminar. La opción se reserva para PLAN y es incompatible con `--generate-test-secrets`.
+
+El resumen de PLAN incluye el recuento de acciones y hasta 100 cambios con tipo, nombre declarado y acciones. Los atributos, direcciones completas e índices permanecen en Resource Manager.
 
 Para una base nueva, envía los esquemas de demostración como una cadena de opciones declaradas separadas por comas, por ejemplo `"select_ai_grant_schemas": "SH_DEMO,FLEXCUBE_DEMO"`.
 
@@ -74,3 +78,27 @@ Las contraseñas ADMIN y del wallet son las únicas entradas protegidas de este 
 Para APPLY, proporciona otra vez los archivos locales de runtime y usa `--approve-plan <OCID-del-PLAN>`. Vuelve a introducir los secretos en la terminal. El ejecutor contrasta las dos contraseñas de Terraform con el JSON del PLAN y se detiene si no puede verificarlas. Solo después envía el APPLY del PLAN exacto. Tras el APPLY, recupera del estado de ese job el wallet generado para la base de datos y lo entrega al hook en un archivo temporal privado. El contrato declara correo sin adjuntos. La CLI directa no incluye transporte de correo.
 
 El PLAN real requiere un tag publicado, un destino y perfil con los permisos del proyecto y Resource Manager, una región con el modelo de GenAI elegido, dos CIDR canónicos para SSH y la clave pública Ed25519 del usuario. Si se reutiliza una base, se necesita su OCID y su contraseña ADMIN real. Queda por comprobar en OCI que el API del PLAN permita verificar los valores protegidos y que el estado del APPLY incluya el wallet esperado. La prueba local usa un cliente simulado y comprueba el preflight de identidad del SHA endurecido con claves sintéticas.
+
+## Contrato para formularios y ejecutores locales
+
+Usa `inspect <repo> <tag> --form-json`. Devuelve una línea JSON con `schema_version: 1`, `manifest_version: 2`, `project`, `repository`, `ref`, `commit_sha`, `form.{fields,files,groups}` y `plan.{compartment_modes,reference_plan_only,protected_wallet,inventory_sources}`. Respeta el orden y la visibilidad del manifiesto. En el modo de referencia excluye los campos secretos. En las otras modalidades, los campos secretos exponen metadatos sin valores predeterminados ni opciones. Los archivos del proyecto exponen nombre, etiqueta, extensiones, límite y obligatoriedad. Los controles `oci_config` y `oci_key` representan los archivos independientes del operador. La forma antigua de `inspect` sigue disponible.
+
+Con los dos archivos del operador recibidos por el canal protegido, usa rutas Linux absolutas en `--config` y `--operator-key` para `inventory`, `plan` o `status`. El supervisor crea los archivos de origen como archivos regulares de hasta 128 000 bytes, propiedad del UID del ejecutor y con permisos `0600` o `0400`. La CLI copia solo el perfil seleccionado y el PEM a su propio directorio temporal, valida RSA y fingerprint con el doctor y reescribe `key_file`. La CLI limpia sus copias al salir. El supervisor limpia los archivos de origen al terminar, al cancelar o al expirar la ejecución. Mantén archivos, rutas y valores fuera del transcript y del modelo. El contenedor puede usar tmpfs para estos directorios.
+
+`inventory --compartments-json` conserva el contrato de árbol. Para las opciones del Analyzer usa `inventory --form-options oci_genai_chat_models` o `inventory --form-options oci_available_autonomous_databases --compartment <compartimento>`, con el mismo perfil y región. La respuesta contiene `region`, `source` e `items: [{value,label}]`. La búsqueda de base se limita al compartimento indicado. El ejecutor conserva los OCIDs y devuelve identificadores opacos a la interfaz. El código 0 con `items: []` es una consulta vacía. Los errores se muestran con un mensaje controlado.
+
+## PLAN de referencia de Select AI Analyzer v1.0.17
+
+Usa exclusivamente `https://github.com/jgangini/select-ai-analyzer`, tag `v1.0.17`, SHA `4f0238c48f1d8db2b3c3cf20f5b4dbc01c8d4828`. La CLI verifica el tag y la release antes de aceptar el SHA revisado. Las variables del ejemplo denotan rutas o selecciones que controla el ejecutor.
+
+```sh
+python -B "$direct" plan https://github.com/jgangini/select-ai-analyzer v1.0.17 \
+  --trust-source 4f0238c48f1d8db2b3c3cf20f5b4dbc01c8d4828 --reference-plan \
+  --config "$config" --operator-key "$operator_key" --profile "$profile" \
+  --region "$region" --compartment "$compartment" --inputs "$public_inputs" \
+  --receipt "$receipt"
+```
+
+El PLAN real usa el perfil del operador para firmar llamadas a OCI y crea un stack y un job. Proporciona valores desechables a las variables ADMIN y del wallet de Terraform, incluso si el usuario elige una base existente. Resource Manager puede conservar esos valores junto al PLAN. La clave y el config del operador quedan en el ejecutor. Los hooks del proyecto, el bootstrap y el correo quedan fuera de esta ejecución.
+
+Conserva `stack_id`, `plan_job`, los eventos de estado y el resumen saneado `plan_actions` y `plan_resources`. La presencia del resumen junto con código de salida 0 acredita que el PLAN terminó y pudo leerse. Un estado OCI `SUCCEEDED` sin resumen final sigue pendiente de verificación. La salida final y el recibo llevan `plan_only: true`; la CLI bloquea APPLY para este modo y para el SHA de referencia. Cualquier APPLY futuro requiere otro contrato de bootstrap, otro PLAN y su propia aprobación. Controla también el permiso de APPLY en OCI si otras herramientas comparten el tenant del laboratorio.

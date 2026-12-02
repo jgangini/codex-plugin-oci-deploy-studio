@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "codex-plugin-oci-deploy-studio",
-  "version": "0.4.13-dev.1",
+  "version": "0.4.13",
   "description": "Plugin para Codex que prepara proyectos OCI con Terraform, guía Deploy Studio y ejecuta PLAN y APPLY directamente en OCI Resource Manager.",
   "extensions": {
     "com.openai": {

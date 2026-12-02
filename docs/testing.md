@@ -11,6 +11,8 @@ La suite prueba validación del SHA y de la demo, rechazo de credenciales, persi
 
 ## Ejecutor directo con wallet protegido
 
+Para el piloto de integración, abre [Whiteboard](http://127.0.0.1:5186/#whiteboard). El stack que ejecuta Codex App Server en Docker Desktop local se llama `vps-codex-app-server`.
+
 En Linux, con las dependencias de `plugin/requirements-direct.txt`, ejecuta desde la raíz:
 
 ```sh

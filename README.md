@@ -8,12 +8,14 @@
 
 ## Uso en Codex
 
-Para instalar la versión 0.4.12 desde GitHub, autentica Git con una cuenta que tenga acceso al repositorio y ejecuta:
+Instala OCI Deploy Studio desde su marketplace de GitHub `oci-deploy-studio`:
 
 ```powershell
-codex plugin marketplace add jgangini/codex-plugin-oci-deploy-studio --ref v0.4.12
+codex plugin marketplace add jgangini/codex-plugin-oci-deploy-studio --ref main
 $plugin = codex plugin add codex-plugin-oci-deploy-studio@oci-deploy-studio --json | ConvertFrom-Json
 ```
+
+Si tienes la instalación anterior `codex-plugin-oci-deploy-studio@oci-deploy-studio-local`, retírala de Codex y conserva la instalación de GitHub. Para actualizar la copia de GitHub, ejecuta `codex plugin marketplace upgrade oci-deploy-studio`. Si el marketplace está fijado a un tag, cambia su registro a `main` para seguir esa rama o elige un tag de [GitHub Releases](https://github.com/jgangini/codex-plugin-oci-deploy-studio/releases) para fijar una versión publicada.
 
 Abre el repositorio de la solución en Codex y pide «Usa OCI Deploy Studio para preparar el manifiesto v2 y Terraform para un bucket privado de OCI». La [skill de autoría](plugin/skills/oci-deploy-studio-project/SKILL.md) usa `plugin/scripts/deploy_studio.py` con Python 3.11. Para comprobar el validador del portal, los mantenedores pueden usar un checkout de confianza de CloudTechNext. El flujo de revisión y publicación del proyecto propietario se basa en GitHub JGangini.
 

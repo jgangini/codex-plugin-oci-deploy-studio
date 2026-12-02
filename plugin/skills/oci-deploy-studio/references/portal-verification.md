@@ -2,11 +2,11 @@
 
 ## Compatibilidad antes de publicar
 
-Desde la raíz del plugin, usa el Python del backend para probar el mismo manifiesto contra cada checkout. Selecciona revisiones de confianza. Verifica que el segundo checkout corresponda al backend que realmente sirve el catálogo público. Cada proceso importa su propio validador. El comando indica qué checkout rechazó el contrato y la ruta del campo cuando el validador la proporciona. Si un checkout requiere dependencias distintas, ejecútalo por separado con su entorno Python.
+Desde la raíz instalada del plugin, ejecuta `python scripts/deploy_studio.py check ./mi-proyecto` para las comprobaciones del plugin. Si mantienes el portal y tienes sus revisiones, usa el Python del backend para probar el mismo manifiesto contra cada copia. Selecciona revisiones de confianza. Verifica que el segundo checkout corresponda al backend que realmente sirve el catálogo público. Cada proceso importa su propio validador. El comando indica qué checkout rechazó el contrato y la ruta del campo cuando el validador la proporciona. Si un checkout requiere dependencias distintas, ejecútalo por separado con su entorno Python.
 
 ```powershell
-$studioTool = 'plugins/codex-plugin-oci-deploy-studio/scripts/deploy_studio.py'
-python $studioTool check C:/ruta/mi-proyecto --studio C:/ruta/cloudtechnext-local --studio C:/ruta/cloudtechnext-publicado
+$studioTool = './scripts/deploy_studio.py'
+python $studioTool check ./mi-proyecto --studio ./cloudtechnext-pruebas --studio ./cloudtechnext-publicado
 ```
 
 ## Comprobar una release publicada
@@ -14,14 +14,14 @@ python $studioTool check C:/ruta/mi-proyecto --studio C:/ruta/cloudtechnext-loca
 Toma el tag exacto y el SHA completo del repositorio propietario. `verify-release` pide Refresh al catálogo, coteja la primera opción y comprueba que el manifiesto resuelto tenga el mismo proyecto, tag y SHA.
 
 ```powershell
-$commitSha = git -C C:/ruta/mi-proyecto rev-parse 'refs/tags/v1.0.0^{commit}'
+$commitSha = git -C ./mi-proyecto rev-parse 'refs/tags/v1.0.0^{commit}'
 python $studioTool verify-release mi-proyecto --portal https://cloudtechnext.net --ref v1.0.0 --sha $commitSha
 ```
 
-## Repetir pruebas del portal
+## Repetir pruebas si mantienes el código del portal
 
 ```powershell
-python $studioTool verify-studio C:/ruta/codex-cloudtechnext
+python $studioTool verify-studio ./cloudtechnext-pruebas
 ```
 
 Usa un checkout confiable con dependencias de frontend instaladas y Docker disponible para el contenedor `backend-test`. El comando reutiliza estas pruebas de CloudTechNext.

@@ -1,0 +1,14 @@
+# Verificar el proveedor OCI de un proyecto
+
+1. En un proyecto existente, lee `required_providers` y la entrada `registry.terraform.io/oracle/oci` de `.terraform.lock.hcl`. La restricción define las versiones admisibles y el lockfile registra la versión seleccionada. Para un proyecto nuevo, elige una versión compatible con el diseño y registra su lockfile. [Requisitos de proveedores](https://developer.hashicorp.com/terraform/language/providers/requirements)
+2. Busca el recurso o fuente de datos en el [Registro de Terraform de `oracle/oci`](https://registry.terraform.io/providers/oracle/oci/latest/docs). Cambia `latest` por la versión seleccionada para revisar argumentos obligatorios, bloques anidados, atributos exportados, permisos y comportamiento de actualización que documente el proveedor. Por ejemplo, Workbench usa OCI 8.28.0 y su configuración puede cotejarse con las páginas versionadas de [VCN](https://registry.terraform.io/providers/oracle/oci/8.28.0/docs/resources/core_vcn), [Object Storage Bucket](https://registry.terraform.io/providers/oracle/oci/8.28.0/docs/resources/objectstorage_bucket) y [AI Data Platform](https://registry.terraform.io/providers/oracle/oci/8.28.0/docs/resources/ai_data_platform_ai_data_platform).
+3. Cuando el registro requiera JavaScript, consulta el [índice oficial de Oracle](https://docs.oracle.com/en-us/iaas/tools/terraform-provider-oci/latest/index.html) para localizar el servicio y usa el esquema del binario de la versión seleccionada para cotejar nombres, tipos y campos de esa versión. En la raíz de Terraform del proyecto de confianza, ejecuta:
+
+   ```console
+   terraform init -backend=false -input=false
+   terraform providers schema -json
+   terraform validate
+   ```
+
+   Examina `provider_schemas["registry.terraform.io/oracle/oci"].resource_schemas` y `data_source_schemas`. Para que `init` respete un lockfile existente sin modificarlo, usa `-lockfile=readonly`. [Esquema del proveedor](https://developer.hashicorp.com/terraform/cli/commands/providers/schema) · [Lockfile](https://developer.hashicorp.com/terraform/language/files/dependency-lock)
+4. Contrasta las variables de `terraform/deploy-studio.json` y sus hooks con ese HCL. Verifica qué atributos representan recursos existentes y qué bloques crean recursos. Comprueba que OCI Resource Manager admite la versión de Terraform y el proveedor elegidos. El PLAN en Resource Manager verifica la configuración para el contexto OCI seleccionado. [Proveedores de Resource Manager](https://docs.oracle.com/en-us/iaas/Content/ResourceManager/Concepts/providers.htm) · [Versiones de Terraform admitidas](https://docs.oracle.com/en-us/iaas/Content/ResourceManager/Reference/terraformversions.htm) · [PLAN en Resource Manager](https://docs.oracle.com/en-us/iaas/Content/ResourceManager/Tasks/create-job-plan.htm)

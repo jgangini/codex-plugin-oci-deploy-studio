@@ -10,6 +10,7 @@ SERVICE_ORDER = (
     "Container Registry",
     "Resource Manager",
     "Virtual Cloud Network",
+    "Compute",
     "Object Storage",
     "Vault",
     "Autonomous AI Database",
@@ -108,6 +109,8 @@ def expected_tags(manifest, resources):
         service = "Virtual Cloud Network" if name in VCN_RESOURCES else next(
             (label for prefix, label in SERVICE_PREFIXES.items() if name.startswith(prefix)), None
         )
+        if name == "oci_core_instance":
+            service = "Compute"
         if service:
             services.add(service)
         else:

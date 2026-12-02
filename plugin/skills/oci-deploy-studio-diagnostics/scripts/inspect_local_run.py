@@ -35,6 +35,7 @@ MARKERS = {
     "terraform_apply_succeeded": r"resource manager apply job succeeded",
     "terraform_plan_succeeded": r"resource manager deployment preparation succeeded",
     "oci_quota_or_limit": r"\b(?:quotaexceeded|limitexceeded)\b",
+    "oci_iam_policy_chain_limit": r"\bPolicyStatementsLimitPerCompartmentChainExceeded\b",
     "oci_capacity_unavailable": r"\bout of host capacity\b",
     "oci_not_authorized_or_not_found": r"\bnotauthorizedornotfound\b",
     "ssh_connected": r"remote-exec\):\s*connected!",

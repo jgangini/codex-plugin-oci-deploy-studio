@@ -1,6 +1,6 @@
 # Referencia Workbench Starter Kits
 
-Repositorio de referencia `jgangini/oci-ai-data-platform-workbench-starter-kits`. La referencia de esta versión del plugin es el commit `dd032cea1ddecdc46fe4d9c54f05c33d4ecc520b`, cuyo `terraform/deploy-studio.json` declara `schema_version: 2`. [Terraform en el commit de referencia](https://github.com/jgangini/oci-ai-data-platform-workbench-starter-kits/tree/dd032cea1ddecdc46fe4d9c54f05c33d4ecc520b/terraform)
+El ejemplo público Workbench Starter Kits corresponde a la release `v6.0.6`, commit `7ae67f38533c28e976e7eaf32ff43a2f876f5a42`. Puedes consultar los archivos en GitHub o descargar esa revisión para inspeccionarla. El manifiesto declara `schema_version: 2`. Verifica los recursos con la [guía del proveedor OCI](oci-provider-registry.md). [Terraform en el commit de referencia](https://github.com/jgangini/oci-ai-data-platform-workbench-starter-kits/tree/7ae67f38533c28e976e7eaf32ff43a2f876f5a42/terraform)
 
 | Decisión | Archivos que muestran el patrón |
 | --- | --- |

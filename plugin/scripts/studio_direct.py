@@ -1,0 +1,451 @@
+"""Run a GitHub Deploy Studio release directly in OCI Resource Manager."""
+
+import argparse
+import configparser
+from getpass import getpass
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+import stat
+import tempfile
+import time
+
+import oci
+import httpx
+from oci.pagination import list_call_get_all_results
+from oci.resource_manager import models
+
+from direct_contract import Contract
+from direct_release import Release, SHA
+
+WORK_DIRECTORY = ".oci-deploy-studio"
+TERMINAL = {"SUCCEEDED", "FAILED", "CANCELED"}
+PROFILE_FIELDS = ("tenancy", "user", "fingerprint", "region", "key_file", "pass_phrase")
+
+
+def show(value):
+    print(json.dumps(value, ensure_ascii=True), flush=True)
+
+
+def local_directory(path):
+    path.mkdir(mode=0o700, exist_ok=True)
+    metadata = path.lstat()
+    if not stat.S_ISDIR(metadata.st_mode) or getattr(metadata, "st_reparse_tag", 0):
+        raise ValueError(f"Use a real directory for OCI Deploy Studio: {path}")
+    return path
+
+
+def workspace_directory(name):
+    workspace = local_directory(Path.cwd() / WORK_DIRECTORY)
+    try:
+        with (workspace / ".gitignore").open("x", encoding="utf-8") as ignore:
+            ignore.write("*\n")
+    except FileExistsError:
+        pass
+    return local_directory(workspace / name)
+
+
+def source_scratch():
+    return tempfile.TemporaryDirectory(prefix="source-", dir=workspace_directory("tmp"))
+
+
+def read_object(path):
+    if path.stat().st_size > 65536:
+        raise ValueError("The input file exceeds 64 KiB.")
+    value = json.loads(path.read_text(encoding="utf-8-sig"))
+    if not isinstance(value, dict):
+        raise ValueError("Expected a JSON object.")
+    return value
+
+
+def prompt_secret(label):
+    if not sys.stdin.isatty():
+        raise ValueError("Enter OCI application secrets in the CLI's private terminal prompt.")
+    return getpass(f"{label}: ")
+
+
+def credentials(args):
+    path = Path(args.config).expanduser().resolve(strict=True)
+    config = oci.config.from_file(str(path), args.profile)
+    key = Path(config["key_file"]).expanduser()
+    config["key_file"] = str((path.parent / key).resolve(strict=True))
+    if args.region:
+        config["region"] = args.region
+    oci.config.validate_config(config)
+    return config
+
+
+def compartment(config, selector):
+    identity = oci.identity.IdentityClient(config)
+    tenancy = config["tenancy"]
+    if selector == tenancy:
+        return {"id": tenancy, "name": identity.get_tenancy(tenancy).data.name}
+    if selector.startswith("ocid1.compartment."):
+        records = [identity.get_compartment(selector).data]
+    else:
+        records = list_call_get_all_results(
+            identity.list_compartments, tenancy, name=selector, compartment_id_in_subtree=True,
+            access_level="ACCESSIBLE", lifecycle_state="ACTIVE",
+        ).data
+    if len(records) != 1 or records[0].lifecycle_state != "ACTIVE":
+        raise ValueError("Select one active compartment by exact name or OCID.")
+    return {"id": records[0].id, "name": records[0].name}
+
+
+def inventory(args, config):
+    if not args.compartment:
+        result = list_call_get_all_results(
+            oci.identity.IdentityClient(config).list_compartments, config["tenancy"],
+            compartment_id_in_subtree=True, access_level="ACCESSIBLE", lifecycle_state="ACTIVE",
+        ).data
+        return [{"id": item.id, "name": item.name} for item in result]
+    target = compartment(config, args.compartment)
+    network = oci.core.VirtualNetworkClient(config)
+    if not args.vcn:
+        result = list_call_get_all_results(network.list_vcns, target["id"], lifecycle_state="AVAILABLE").data
+        return [{"id": item.id, "name": item.display_name, "cidrs": item.cidr_blocks} for item in result]
+    result = list_call_get_all_results(
+        network.list_subnets, target["id"], vcn_id=args.vcn, lifecycle_state="AVAILABLE",
+    ).data
+    return [{"id": item.id, "name": item.display_name, "cidr": item.cidr_block}
+            for item in result if item.prohibit_public_ip_on_vnic]
+
+
+def write_json(path, value, *, exclusive=False):
+    with path.open("x" if exclusive else "w", encoding="utf-8") as stream:
+        json.dump(value, stream, ensure_ascii=True)
+        stream.write("\n")
+
+
+def run_hook(contract, release, workdir, config, name, context, private):
+    hook = contract.hook(name)
+    if not hook:
+        return {}
+    assets = hook.get("release_assets", [])
+    if assets:
+        assets_root = workdir / "release-assets"
+        assets_root.mkdir(exist_ok=True)
+        context = {**context, "release_assets": release.release_assets(assets, assets_root / name)}
+    with tempfile.TemporaryDirectory(prefix="oci-studio-hook-") as private_dir:
+        folder = Path(private_dir)
+        context_path, private_path, output_path = (folder / filename for filename in ("context.json", "inputs.json", "result.json"))
+        write_json(context_path, context, exclusive=True)
+        requested = {key: private[key] for key in hook.get("secret_inputs", []) if key in private}
+        write_json(private_path, {"inputs": requested}, exclusive=True)
+        env = {key: value for key, value in os.environ.items()
+               if key.upper() in {"PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "LANG", "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE"}}
+        env.update(repository_root=str(contract.root), PYTHONPATH=str(contract.root),
+                   DEPLOY_STUDIO_CONTEXT=str(context_path), DEPLOY_STUDIO_SECRETS=str(private_path),
+                   DEPLOY_STUDIO_OUTPUT=str(output_path), DEPLOY_STUDIO_RESULT=str(output_path))
+        if hook.get("requires_oci_credentials"):
+            profile = configparser.ConfigParser(interpolation=None)
+            profile["DEFAULT"] = {key: config[key] for key in PROFILE_FIELDS if config.get(key)}
+            config_path = folder / "config"
+            with config_path.open("x", encoding="utf-8") as stream:
+                profile.write(stream)
+            env.update(DEPLOY_STUDIO_OCI_CONFIG=str(config_path), DEPLOY_STUDIO_OCI_KEY=config["key_file"])
+        show({"phase": name})
+        result = subprocess.run([sys.executable, "-B", str(contract.entrypoint(name))],
+                                cwd=contract.root, env=env, stdin=subprocess.DEVNULL,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                timeout=hook.get("timeout_seconds", 120))
+        value = read_object(output_path) if output_path.exists() else {}
+        if result.returncode or any(event.get("status") == "failed" or event.get("level") == "error"
+                                    for event in value.get("events", [])):
+            raise ValueError(f"Release {name} failed. Check the release requirements and OCI access.")
+        return value
+
+
+def prepared_variables(contract, result):
+    expected = contract.hook("prepare").get("output_variables", {})
+    values = result.get("variables", {})
+    patterns = {"ocid": r"ocid1\.[a-z0-9]+\.[a-z0-9.-]{5,500}", "sha256": r"sha256:[a-f0-9]{64}"}
+    if values.keys() != expected.keys() or any(
+        expected[key] not in patterns or not isinstance(value, str)
+        or not re.fullmatch(patterns[expected[key]], value) for key, value in values.items()
+    ):
+        raise ValueError("Release preparation returned invalid values.")
+    return values
+
+
+def job_details(stack, label, operation, plan_id=None):
+    details = (models.CreatePlanJobOperationDetails() if operation == "PLAN"
+               else models.CreateApplyJobOperationDetails(execution_plan_strategy="FROM_PLAN_JOB_ID",
+                                                          execution_plan_job_id=plan_id))
+    return models.CreateJobDetails(stack_id=stack, display_name=label, operation=operation, job_operation_details=details)
+
+
+def wait(client, identifier, timeout):
+    deadline = time.monotonic() + timeout
+    previous = None
+    while True:
+        job = client.get_job(identifier).data
+        if previous != job.lifecycle_state:
+            show({"job_id": identifier, "operation": job.operation, "state": job.lifecycle_state})
+            previous = job.lifecycle_state
+        if job.lifecycle_state in TERMINAL:
+            return job
+        if time.monotonic() >= deadline:
+            raise TimeoutError("OCI job is still running. Use status with the saved receipt.")
+        time.sleep(5)
+
+
+def download_json(response):
+    data = response.data
+    try:
+        payload = data.content if not isinstance(data, bytes) else data
+        if len(payload) > 32 * 1024**2:
+            raise ValueError("Terraform result is too large.")
+        return json.loads(payload)
+    finally:
+        if hasattr(data, "close"):
+            data.close()
+
+
+def required_success(job, operation):
+    if job.operation != operation or job.lifecycle_state != "SUCCEEDED":
+        error = getattr(getattr(job, "failure_details", None), "code", None)
+        reason = f" ({error})" if isinstance(error, str) and re.fullmatch(r"[A-Za-z0-9_]{1,100}", error) else ""
+        raise ValueError(f"OCI {operation} ended with {job.lifecycle_state}{reason}. Inspect the job in OCI.")
+
+
+def plan_summary(client, job_id):
+    data = download_json(client.get_job_tf_plan(job_id, tf_plan_format="JSON"))
+    if (not re.fullmatch(r"1\.[0-9]+", data.get("format_version", ""))
+            or data.get("errored") or data.get("complete") is False or data.get("deferred_changes")):
+        raise ValueError("OCI returned an unsupported or incomplete Terraform plan.")
+    counts = {}
+    for change in data.get("resource_changes", []):
+        action = "/".join(change["change"]["actions"])
+        counts[action] = counts.get(action, 0) + 1
+    return counts
+
+
+def context_for(receipt):
+    return {"schema_version": 1, "deployment_id": receipt["deployment"], "project_id": receipt["project"],
+            "source": {key: receipt[key] for key in ("repository", "ref", "commit_sha")},
+            "region": receipt["region"], "compartment_mode": "existing", "inputs": receipt["inputs"]}
+
+
+def plan(args, release, contract, folder, config):
+    if contract.hook("prepare") and not args.prepare_release:
+        raise ValueError("This release requires preparation before PLAN. Review its effects and pass --prepare-release explicitly.")
+    target = compartment(config, args.compartment)
+    supplied = read_object(args.inputs) if args.inputs else {}
+    public, private, variables = contract.inputs(supplied, prompt_secret, test_secrets=args.generate_test_secrets)
+    namespace = oci.object_storage.ObjectStorageClient(config).get_namespace().data
+    deploy_id = "dep_" + secrets.token_hex(8)
+    receipt = {"deployment": deploy_id, "project": contract.project, "repository": release.url,
+               "ref": release.tag, "commit_sha": release.sha, "compartment": target, "region": config["region"],
+               "tenancy": config["tenancy"], "inputs": public, "test_secrets": args.generate_test_secrets,
+               "tags": {"deploy-studio-run": deploy_id, "deploy-studio-sha": release.sha}}
+    prepare = contract.hook("prepare")
+    if prepare.get("owned_container_repository"):
+        receipt["owned_container_repository"] = {
+            "name": f"ctn-{deploy_id[4:]}-function",
+            "freeform_tags": {"ctn_deployment_id": deploy_id, "ctn_owner": secrets.token_hex(16)},
+        }
+    receipt_path = args.receipt or workspace_directory("runs") / f"{deploy_id}.json"
+    write_json(receipt_path, receipt, exclusive=True)
+    show({"receipt": str(receipt_path.resolve())})
+    show({key: receipt[key] for key in ("project", "ref", "commit_sha", "region", "compartment", "inputs")})
+    context = context_for(receipt)
+    preflight = contract.hook("preflight")
+    result = run_hook(contract, release, folder, config, "preflight", {**context, "compartment": target["id"]}, private)
+    derived = result.get("inputs", {})
+    if (set(derived) - set(preflight.get("output_inputs", [])) or set(derived) & variables.keys()
+            or any(not isinstance(value, str) for value in derived.values())):
+        raise ValueError("Preflight returned unexpected Terraform inputs.")
+    variables.update(derived)
+    prepare_context = {**context, "compartment_id": target["id"], "namespace": namespace, "ref": release.tag,
+                       "commit_sha": release.sha, "repository": release.url}
+    if "owned_container_repository" in receipt:
+        prepare_context["owned_container_repository"] = receipt["owned_container_repository"]
+        show({"preparation_repository": receipt["owned_container_repository"]["name"]})
+    result = run_hook(contract, release, folder, config, "prepare", prepare_context, {})
+    variables.update(prepared_variables(contract, result))
+    common = {"tenancy_ocid": config["tenancy"], "compartment_ocid": target["id"], "region": config["region"],
+              "objectstorage_namespace": namespace, "deployment_suffix": deploy_id[-8:], "source_commit_sha": release.sha}
+    variables.update({key: value for key, value in common.items() if key in contract.declared})
+    client = oci.resource_manager.ResourceManagerClient(config)
+    stack = client.create_stack(models.CreateStackDetails(
+        compartment_id=target["id"], display_name=f"ctn-direct-{deploy_id[-8:]}",
+        description=f"{contract.project} {release.tag} {release.sha}",
+        config_source=models.CreateZipUploadConfigSourceDetails(zip_file_base64_encoded=contract.archive()),
+        variables=variables, freeform_tags=receipt["tags"],
+    ), opc_retry_token=deploy_id + "-stack").data
+    receipt["stack"] = stack.id
+    write_json(receipt_path, receipt)
+    show({"stack_id": stack.id})
+    job = client.create_job(job_details(stack.id, f"{deploy_id}-plan", "PLAN"),
+                            opc_retry_token=deploy_id + "-plan").data
+    receipt["plan_job"] = job.id
+    write_json(receipt_path, receipt)
+    show({"plan_job": job.id})
+    required_success(wait(client, job.id, args.timeout), "PLAN")
+    show({"plan_actions": plan_summary(client, job.id)})
+
+
+def checked_stack(config, receipt):
+    if (config["tenancy"], config["region"]) != (receipt["tenancy"], receipt["region"]):
+        raise ValueError("The OCI profile and region must match the saved receipt.")
+    client = oci.resource_manager.ResourceManagerClient(config)
+    stack = client.get_stack(receipt["stack"]).data
+    if (stack.compartment_id != receipt["compartment"]["id"]
+            or any((stack.freeform_tags or {}).get(key) != value for key, value in receipt["tags"].items())):
+        raise ValueError("OCI stack does not match the saved deployment.")
+    return client
+
+
+def stack_jobs(client, receipt):
+    return list_call_get_all_results(
+        client.list_jobs, compartment_id=receipt["compartment"]["id"], stack_id=receipt["stack"],
+    ).data
+
+
+def approved_plan(args, receipt, client):
+    identifier = receipt["plan_job"]
+    if receipt["test_secrets"] or args.approve_plan != identifier:
+        raise ValueError("Apply requires approval of this exact non-test PLAN job.")
+    job = client.get_job(identifier).data
+    required_success(job, "PLAN")
+    if job.stack_id != receipt["stack"]:
+        raise ValueError("The approved plan belongs to a different stack.")
+    jobs = stack_jobs(client, receipt)
+    if any(item.operation in {"APPLY", "DESTROY"} or item.lifecycle_state not in TERMINAL for item in jobs):
+        raise ValueError("This stack already has an apply, destroy or active job. Check status.")
+    plans = [item for item in jobs if item.operation == "PLAN"]
+    if not plans or max(plans, key=lambda item: item.time_created).id != identifier:
+        raise ValueError("The approved job is no longer the latest PLAN for the stack.")
+    return identifier
+
+
+def apply(args, receipt, config, client):
+    identifier = approved_plan(args, receipt, client)
+    show({"plan_actions": plan_summary(client, identifier)})
+    with source_scratch() as temp:
+        folder = Path(temp)
+        release = Release(receipt["repository"], receipt["ref"], folder)
+        if release.sha != receipt["commit_sha"]:
+            raise ValueError("The release tag changed after PLAN.")
+        contract = Contract(release.root)
+        contract.check_supported()
+        _, private, _ = contract.inputs(receipt["inputs"], prompt_secret)
+        if contract.hook("post_apply"):
+            for asset in contract.hook("post_apply").get("release_assets", []):
+                if asset.get("download"):
+                    raise ValueError("Post-apply downloads are not supported for direct execution.")
+        claim = args.receipt.with_name(f"{args.receipt.name}.apply")
+        write_json(claim, {"plan_job": identifier}, exclusive=True)
+        apply_job = client.create_job(
+            job_details(receipt["stack"], f"{receipt['deployment']}-apply", "APPLY", identifier),
+            opc_retry_token=receipt["deployment"] + "-apply",
+        ).data
+        receipt["apply_job"] = apply_job.id
+        receipt["post_apply"] = "pending" if contract.hook("post_apply") else "not_required"
+        write_json(args.receipt, receipt)
+        required_success(wait(client, apply_job.id, args.timeout), "APPLY")
+        if contract.hook("post_apply"):
+            state = download_json(client.get_stack_tf_state(receipt["stack"]))
+            outputs = {key: value["value"] for key, value in state["outputs"].items()
+                       if key in contract.manifest["outputs"]}
+            context = {**context_for(receipt), "compartment": receipt["compartment"], "terraform_outputs": outputs}
+            run_hook(contract, release, folder, config, "post_apply", context, private)
+            receipt["post_apply"] = "succeeded"
+            write_json(args.receipt, receipt)
+            show({"post_apply": "SUCCEEDED"})
+
+
+def parser():
+    cli = argparse.ArgumentParser(description=__doc__)
+    commands = cli.add_subparsers(dest="command", required=True)
+    for name in ("inspect", "download", "plan"):
+        command = commands.add_parser(name)
+        command.add_argument("repository")
+        command.add_argument("tag")
+    commands.choices["download"].add_argument("destination", type=Path)
+    for name in ("inventory", "plan", "status", "apply"):
+        command = commands.choices.get(name) or commands.add_parser(name)
+        command.add_argument("--config", default="~/.oci/config")
+        command.add_argument("--profile", default="DEFAULT")
+        command.add_argument("--region")
+        if name != "inventory":
+            command.add_argument("--receipt", type=Path, required=name != "plan")
+    inventory_command = commands.choices["inventory"]
+    inventory_command.add_argument("--compartment")
+    inventory_command.add_argument("--vcn")
+    plan_command = commands.choices["plan"]
+    plan_command.add_argument("--compartment", required=True)
+    plan_command.add_argument("--trust-source", required=True)
+    plan_command.add_argument("--inputs", type=Path)
+    plan_command.add_argument("--prepare-release", action="store_true")
+    plan_command.add_argument("--generate-test-secrets", action="store_true")
+    plan_command.add_argument("--timeout", type=int, default=900)
+    apply_command = commands.choices["apply"]
+    apply_command.add_argument("--approve-plan", required=True)
+    apply_command.add_argument("--timeout", type=int, default=900)
+    return cli
+
+
+def download_project(release, destination):
+    workspace = Path.cwd()
+    if destination.name in {"", WORK_DIRECTORY} or destination.parent.resolve() != workspace:
+        raise ValueError("Choose a new project folder directly inside the current workspace.")
+    destination = workspace / destination.name
+    shutil.copytree(release.root, destination)
+    show({"destination": str(destination), "repository": release.url, "ref": release.tag, "commit_sha": release.sha})
+
+
+def run_release_command(args):
+    with source_scratch() as temp:
+        folder = Path(temp)
+        release = Release(args.repository, args.tag, folder)
+        contract = Contract(release.root)
+        if args.command == "download":
+            download_project(release, args.destination)
+        elif args.command == "inspect":
+            show({"project": contract.project, "commit_sha": release.sha, "fields": contract.options(),
+                  "hooks": {name: contract.hook(name).get("entrypoint") for name in ("preflight", "prepare", "post_apply")},
+                  "assets": sorted(release.assets)})
+        else:
+            if not SHA.fullmatch(args.trust_source) or args.trust_source != release.sha:
+                raise ValueError("Review the source and supply its exact commit SHA with --trust-source.")
+            contract.check_supported()
+            plan(args, release, contract, folder, credentials(args))
+
+
+def main(args):
+    if args.command in {"inspect", "download", "plan"}:
+        run_release_command(args)
+        return
+    config = credentials(args)
+    if args.command == "inventory":
+        show(inventory(args, config))
+        return
+    receipt = read_object(args.receipt)
+    client = checked_stack(config, receipt)
+    if args.command == "status":
+        show({"jobs": [{"job_id": job.id, "operation": job.operation, "status": job.lifecycle_state}
+                       for job in stack_jobs(client, receipt)], "post_apply": receipt.get("post_apply")})
+    else:
+        apply(args, receipt, config, client)
+
+
+if __name__ == "__main__":
+    try:
+        main(parser().parse_args())
+    except oci.exceptions.ServiceError as exc:
+        sys.exit(f"OCI {exc.operation_name}: HTTP {exc.status} {exc.code} (request {exc.request_id})")
+    except httpx.HTTPStatusError as exc:
+        sys.exit(f"GitHub request failed: HTTP {exc.response.status_code}")
+    except httpx.RequestError as exc:
+        sys.exit(f"GitHub request failed: {type(exc).__name__}")
+    except (KeyError, TypeError, AttributeError, json.JSONDecodeError):
+        sys.exit("Invalid Deploy Studio manifest, hook result or receipt.")
+    except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+        sys.exit(str(exc))

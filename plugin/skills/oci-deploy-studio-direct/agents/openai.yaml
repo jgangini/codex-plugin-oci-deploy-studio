@@ -1,0 +1,4 @@
+interface:
+  display_name: OCI Deploy Studio directo
+  short_description: Planifica releases de GitHub con OCI Resource Manager
+  default_prompt: "Prepara el PLAN de esta release de GitHub desde Codex, sin abrir la web."

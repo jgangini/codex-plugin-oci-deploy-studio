@@ -1,17 +1,19 @@
 ---
 name: oci-deploy-studio
-description: Integra proyectos con AI Cloud Tech Next mediante el manifiesto Deploy Studio v2, sus controles declarativos, los hooks y una release identificada por tag y SHA.
+description: Crea proyectos OCI con Terraform y guía en conversación la selección, validación, despliegue y seguimiento de una release usando el formulario de Deploy Studio v2.
 ---
 
 # AI Cloud Tech Next · Deploy Studio v2
 
-Para preparar Python con uv o comprobar la pareja local `config` y `key.pem`, usa la [skill de bootstrap](../oci-deploy-studio-bootstrap/SKILL.md).
+Para operar desde Codex con un perfil OCI local, usa [Despliegue directo](../oci-deploy-studio-direct/SKILL.md).
+
+Para crear desde cero, elegir opciones como en el formulario, validar o desplegar una release, sigue el [flujo conversacional](references/formulario-conversacional.md).
 
 1. Identifica el repositorio propietario, el ID del catálogo y el tag de la solución. Lee el manifiesto y los hooks existentes. En un proyecto nuevo puedes generar el manifiesto v2 y la base Terraform juntos con `scripts/deploy_studio.py init` desde la raíz del plugin. Si Terraform ya se generó con los mismos bloques, usa `init --manifest-only` con los mismos identificadores y opciones. Para infraestructura existente con otro contrato, usa `check` primero y adapta el manifiesto en el repositorio propietario.
 2. Empieza con **OCI credentials**, usando `oci_config` y `oci_key`. La interfaz comparte la validación de los dos archivos y muestra **OCI credits** cuando recibe el saldo. Sigue con **Services to deploy**. Elige la región del OCI config si es compatible y ofrece los compartimentos que admite el proyecto. Deriva el nombre nuevo del ID del proyecto en minúsculas y con guiones.
 3. Declara los controles específicos en `form.groups` y `form.fields`. Agrega **Services mode** para AIDP y los selectores de plataforma y workspace al reutilizar. Conserva los nombres `oci_landing`, `oci_bronze`, `oci_silver` y `oci_gold` en Medallion. Incluye `oci_artifacts` cuando el caso tenga componentes complementarios.
-4. Ejecuta `scripts/deploy_studio.py check <proyecto> --studio <checkout de CloudTechNext>` con el Python del backend. Comprueba que los campos, incluidas las transformaciones de secretos, correspondan a variables o entradas declaradas de hooks. `preflight` prepara y valida entradas; `post_apply` configura la aplicación y reporta los resultados que el manifiesto declare.
-5. Antes de publicar un tag, valida el mismo manifiesto contra el backend de prueba y la revisión del catálogo público. Repite `--studio` para [comparar ambas revisiones](references/portal-verification.md). Cuando el portal selecciona el tag más reciente por defecto, el tag puede activar el manifiesto en producción aunque la release de GitHub sea preliminar. Coordina la actualización del portal si su validador todavía rechaza el contrato. Después de publicar, verifica el tag y el SHA del repositorio dueño y usa `verify-release` para comprobar la primera opción del selector y el manifiesto que sirve el portal. Usa el flujo de Deploy Studio para validar PLAN y revisa APPLY cuando el usuario autorice el despliegue del proyecto concreto.
+4. Ejecuta `scripts/deploy_studio.py check <proyecto>` desde la raíz instalada del plugin. Para probar el validador exacto del portal si tienes acceso a su código, agrega `--studio <copia-del-portal>` y usa el entorno Python del backend. Comprueba que los campos, incluidas las transformaciones de secretos, correspondan a variables o entradas declaradas de hooks. `preflight` prepara y valida entradas; `post_apply` configura la aplicación y reporta los resultados que el manifiesto declare.
+5. Antes de publicar un tag, verifica la compatibilidad con el portal de prueba y coordina la verificación con los mantenedores del catálogo público. Si tienes ambas revisiones del backend, repite `--studio` para [comparar sus validadores](references/portal-verification.md). Cuando el portal selecciona el tag más reciente por defecto, el tag puede activar el manifiesto en producción aunque la release de GitHub sea preliminar. Coordina la actualización del portal si su validador todavía rechaza el contrato. Después de publicar, verifica el tag y el SHA del repositorio dueño y usa `verify-release` para comprobar la primera opción del selector y el manifiesto que sirve el portal. Usa el flujo de Deploy Studio para validar PLAN y revisa APPLY cuando el usuario autorice el despliegue del proyecto concreto.
 
 Para crear o actualizar la imagen de la ficha, sigue la [guía de dimensiones, encuadre y verificación](references/project-preview-image.md).
 
@@ -29,7 +31,7 @@ Para investigar una ejecución fallida, usa [Diagnóstico de Deploy Studio](../o
 
 ## Verificar el seguimiento y el contrato del portal
 
-Ejecuta `verify-studio` sobre un checkout confiable de CloudTechNext para comprobar la recuperación al recargar, el reintento de estado, las tareas de Terraform Destroy por recurso en Deploy Studio y Jobs, Refresh de releases y el correo con datos sintéticos. Las dos vistas siguen el job `DESTROY` de OCI Resource Manager y muestran sus estados observados. Consulta la [guía de verificación del portal](references/portal-verification.md#seguimiento-de-terraform-destroy).
+Si mantienes el código del portal, ejecuta `verify-studio` sobre tu copia de CloudTechNext para comprobar la recuperación al recargar, el reintento de estado, las tareas de Terraform Destroy por recurso en Deploy Studio y Jobs, Refresh de releases y el correo con datos sintéticos. Las dos vistas siguen el job `DESTROY` de OCI Resource Manager y muestran sus estados observados. Consulta la [guía de verificación del portal](references/portal-verification.md#seguimiento-de-terraform-destroy).
 
 ## Verificar la solución después de Apply
 

@@ -1,0 +1,20 @@
+---
+name: oci-deploy-studio-direct
+description: Inspecciona, planifica y despliega releases públicas de GitHub con manifiesto Deploy Studio v2 en OCI Resource Manager desde Codex y una CLI local. Úsala cuando el usuario quiera operar sin la página web.
+---
+
+# Despliegue directo desde Codex
+
+Ejecuta `../../scripts/studio_direct.py` desde esta skill con Python 3.11 o posterior y las dependencias de `../../requirements-direct.txt`. Usa el perfil OCI local seleccionado por el usuario. La CLI usa API key, GitHub público y OCI Resource Manager.
+
+Ejecuta la CLI con el directorio de trabajo en la carpeta elegida por el usuario. Usa la ruta del script dentro del plugin instalado. Cuando necesites una copia reutilizable, ejecuta `download <url> <tag> <carpeta-nueva>` desde esa carpeta de trabajo. La descarga conserva los archivos de la release fijada a su SHA y deja el proyecto en la carpeta visible elegida. Para un proyecto nuevo, crea una carpeta visible y genera allí su base con [la skill de Terraform](../oci-terraform/SKILL.md).
+
+El plugin crea `.oci-deploy-studio/` cuando necesita archivos de trabajo. Usa `tmp/` para la descarga temporal de código y artefactos, `runs/` para recibos y `tests/` si necesitas preparar pruebas desechables del plugin. Mantén las pruebas que forman parte del proyecto junto a su código. La carpeta de trabajo del plugin incluye su propio `.gitignore`. Los secretos de los hooks usan archivos temporales privados del sistema.
+
+1. Pide URL del repositorio y tag exacto si faltan. Ejecuta `inspect <url> <tag>`. Presenta el SHA, los campos declarados y los hooks que se ejecutarán. Revisa el código de esos hooks y el Terraform del SHA antes de pasar `--trust-source`. Contrasta los recursos y fuentes de datos con la [documentación de la versión del proveedor OCI](../oci-terraform/references/oci-provider-registry.md). Confirma que el repositorio y esa revisión sean de confianza antes de permitir que sus scripts usen el perfil OCI.
+2. Usa `inventory` con `--config`, `--profile` y `--region` para listar compartimentos. Con `--compartment` lista sus VCN. Con `--compartment` y `--vcn <OCID>` lista sus subredes privadas. Permite definir otros selectores dinámicos con sus valores exactos verificados en OCI. Respeta los valores predeterminados y `visible_when`. Guarda las elecciones públicas en un JSON para `--inputs`. Los campos secretos se introducen en la terminal local, en el prompt sin eco. `--generate-test-secrets` permite un PLAN de prueba cuando el manifiesto admite generar esos valores.
+3. Resume la release, región, compartimento y qué se crearía o reutilizaría. Ejecuta `plan <url> <tag> --trust-source <SHA> --compartment <nombre-u-OCID> --inputs <json>`. El comando imprime la ruta del recibo en `.oci-deploy-studio/runs/`. Usa `--receipt` para elegir otra ubicación. PLAN crea un stack y un job de Resource Manager. Si el manifiesto declara preparación con efectos propios, identifícalos antes de usar `--prepare-release`. Por ejemplo, Invoice Extractor sube la imagen verificada de la Function a un repositorio OCIR privado creado para esa ejecución. Indica el nombre guardado en el recibo.
+4. Devuelve el ID del job y las acciones del PLAN. `status --receipt <recibo.json>` consulta los jobs del stack. Para una solicitud de PLAN, termina aquí.
+5. Para un APPLY explícitamente autorizado después de revisar ese PLAN, ejecuta `apply --receipt <recibo.json> --approve-plan <OCID-del-PLAN>` con el mismo perfil y región. La CLI usa el plan exacto, sigue el job y ejecuta el hook de posdespliegue cuando la release lo declara. Ante una interrupción, consulta el estado. Evita lanzar otro APPLY como recuperación de un job enviado o de un hook fallido.
+
+El flujo actual admite compartimentos existentes, hooks Python y releases públicas con manifiesto v2. Las releases que necesitan archivos o wallet, credenciales empaquetadas o transformaciones de secretos en Terraform requieren la modalidad web. Para usar AI Cloud Tech Next como interfaz, invoca [la skill web](../oci-deploy-studio/SKILL.md).

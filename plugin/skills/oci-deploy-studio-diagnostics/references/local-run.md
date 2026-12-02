@@ -1,9 +1,9 @@
 # Capturas locales y acceso a la VM
 
-Desde la skill, ejecuta el inspector con Python 3.11 o posterior. Sustituye `C:/ruta/codex-cloudtechnext` por el checkout que generó la captura.
+Si tienes acceso a la captura local, pasa a `--studio` el directorio autorizado que contiene su carpeta `.local`. Desde la raíz instalada del plugin, ejecuta con Python 3.11 o posterior. En el ejemplo, `./capturas-del-portal` representa ese directorio.
 
 ```powershell
-python <ruta-de-la-skill>/scripts/inspect_local_run.py --studio C:/ruta/codex-cloudtechnext --deployment dep_0123456789abcdef
+python ./skills/oci-deploy-studio-diagnostics/scripts/inspect_local_run.py --studio ./capturas-del-portal --deployment dep_0123456789abcdef
 ```
 
 El inspector revisa `.local/dep_<id>/` en Docker local y `.local/vps-cloudtechnext-*/emails/dep_<id>/` en las réplicas privadas. La captura de éxito se vincula mediante `message.json` y `metadata.deployment_id`. Algunos correos de error viven en directorios con marca UTC y llevan el ID en el cuerpo de `email.html`. El inspector reconoce el formato de ese aviso y omite los correos de acceso a la cuenta. Si hay varias capturas, usa el checkout y la réplica de la ejecución. Puedes indicar `--replica vps-cloudtechnext-20261117-1` para acotar la búsqueda.

@@ -1,22 +1,22 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "codex-plugin-oci-deploy-studio",
-  "version": "0.4.9-dev.2",
-  "description": "Plugin independiente para Codex. Prepara manifiestos Deploy Studio v2 y Terraform para OCI, configura la entrega de accesos y diagnostica fallos.",
+  "version": "0.4.12",
+  "description": "Plugin para Codex que prepara proyectos OCI con Terraform, guía Deploy Studio y ejecuta PLAN y APPLY directamente en OCI Resource Manager.",
   "extensions": {
     "com.openai": {
       "interface": {
         "displayName": "OCI Deploy Studio",
         "shortDescription": "Terraform y diagnóstico OCI",
-        "longDescription": "Plugin independiente para Codex. Prepara manifiestos Deploy Studio v2 y Terraform para OCI, configura la entrega de accesos y diagnostica fallos. El piloto de simulación para Paperclip es opcional.",
+        "longDescription": "Plugin para Codex que prepara proyectos OCI con Terraform, guía Deploy Studio y ejecuta PLAN y APPLY directamente en OCI Resource Manager. El piloto de simulación en Paperclip es opcional.",
         "category": "Developer Tools",
         "capabilities": [
           "Interactive",
           "Write"
         ],
         "defaultPrompt": [
-          "Integra este proyecto con AI Cloud Tech Next usando el manifiesto v2.",
-          "Prepara Terraform para OCI con el patrón Workbench Starter Kits.",
+          "Guíame por las opciones de esta release en Deploy Studio y valida mi selección.",
+          "Prepara un PLAN desde una release de GitHub sin abrir AI Cloud Tech Next.",
           "Configura el correo de acceso a este despliegue con el estándar de AI Cloud Tech Next."
         ],
         "developerName": "Joel Gangini",

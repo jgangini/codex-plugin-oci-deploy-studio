@@ -8,6 +8,8 @@
 
 ## Uso en Codex
 
+El icono del paquete usa la misma [imagen de Oracle que AIDP Migration Workbench](https://github.com/jgangini/codex-plugin-oci-aidp-migration-workbench/blob/c2a5eefe24eee60d37b573740d3172fa37bb753c/plugins/oci-cli-workbench/assets/logo.png). Oracle y OCI son marcas de Oracle y sus afiliadas.
+
 Instala OCI Deploy Studio desde su marketplace de GitHub `oci-deploy-studio`:
 
 ```powershell

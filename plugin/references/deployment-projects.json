@@ -1,0 +1,64 @@
+{
+  "items": [
+    {
+      "id": "oracle-ai-accelerator",
+      "title": "Oracle AI Accelerator",
+      "repository": "https://github.com/jgangini/oracle-ai-accelerator",
+      "summary": "RAG, speech, document understanding and Oracle 26ai services packaged for OCI."
+    },
+    {
+      "id": "oci-invoice-extractor",
+      "title": "OCI Invoice Extractor",
+      "repository": "https://github.com/jgangini/oci-invoice-extractor",
+      "summary": "Upload ZIP batches of invoice PDFs to Object Storage. OCI Events triggers extraction from PDF text or scanned pages through OCR, and Autonomous AI Database stores the results. In Oracle APEX, track batch status, compare the extracted data with the original PDF, and record corrections with a reason."
+    },
+    {
+      "id": "ai-document-analyzer",
+      "title": "AI Document Analyzer",
+      "repository": "https://github.com/jgangini/ai-document-analyzer",
+      "summary": "Dockerized document agent workspace with guided ADB wallet, OCI and Generative AI setup."
+    },
+    {
+      "id": "select-ai-analyzer",
+      "title": "Select AI Analyzer",
+      "repository": "https://github.com/jgangini/select-ai-analyzer",
+      "summary": "Select AI analytics workspace with APP_AGENT, CSV intake, governed SQL and Generative AI on OCI."
+    },
+    {
+      "id": "select-ai-apex",
+      "title": "Select AI Apex",
+      "repository": "https://github.com/jgangini/select-ai-apex",
+      "summary": "APEX chat experience for Oracle Select AI on Autonomous Database 19c or 26ai, without a persistent VM."
+    },
+    {
+      "id": "oci-aidp-cloud-migration-lab",
+      "title": "Oracle AI Data Platform Workbench Starter Kits",
+      "repository": "https://github.com/jgangini/oci-ai-data-platform-workbench-starter-kits",
+      "summary": "Laboratory starter kits for Oracle AI Data Platform Workbench with participant registration and governed medallion data layers."
+    },
+    {
+      "id": "aidp-ai-data-governance",
+      "title": "AIDP AI Data Governance",
+      "repository": "https://github.com/jgangini/aidp-ai-data-gobernance",
+      "summary": "Deploys Governance agents, catalog tables and a scheduled workflow on a new or existing AIDP platform."
+    },
+    {
+      "id": "aidp-ai-agent-desk",
+      "title": "AIDP Agent Desk",
+      "repository": "https://github.com/jgangini/aidp-agent-desk",
+      "summary": "Deploys an HTTPS portal on an OCI VM for working with Oracle AI Data Platform Agent Flows."
+    },
+    {
+      "id": "aidp-ai-market-intelligence",
+      "title": "AIDP AI Market Intelligence",
+      "repository": "https://github.com/jgangini/aidp-ai-market-intelligence",
+      "summary": "Installs the Market Intelligence agent on a new or existing AIDP platform, with Apify access validation and research paused."
+    },
+    {
+      "id": "aidp-ai-gods-eye-view",
+      "title": "AIDP AI God’s Eye View",
+      "repository": "https://github.com/jgangini/aidp-ai-gods-eye-view",
+      "summary": "Deploys the geospatial viewer VM and its AIDP agents, data layers and streaming configuration on a new or existing platform."
+    }
+  ]
+}

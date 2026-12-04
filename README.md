@@ -17,13 +17,26 @@ codex plugin marketplace add jgangini/codex-plugin-oci-deploy-studio --ref main
 $plugin = codex plugin add codex-plugin-oci-deploy-studio@oci-deploy-studio --json | ConvertFrom-Json
 ```
 
-Si tienes la instalación anterior `codex-plugin-oci-deploy-studio@oci-deploy-studio-local`, retírala de Codex y conserva la instalación de GitHub. Para actualizar la copia de GitHub, ejecuta `codex plugin marketplace upgrade oci-deploy-studio`. Si el marketplace está fijado a un tag, cambia su registro a `main` para seguir esa rama o elige un tag de [GitHub Releases](https://github.com/jgangini/codex-plugin-oci-deploy-studio/releases) para fijar una versión publicada.
+Si tienes la instalación anterior `codex-plugin-oci-deploy-studio@oci-deploy-studio-local`, retírala de Codex y conserva la instalación de GitHub. Para actualizarla, refresca el marketplace y vuelve a instalar el plugin desde ese registro:
+
+```powershell
+codex plugin marketplace upgrade oci-deploy-studio
+codex plugin add codex-plugin-oci-deploy-studio@oci-deploy-studio --json
+```
+
+El registro en `main` sigue la rama publicada. Puedes elegir un tag de [GitHub Releases](https://github.com/jgangini/codex-plugin-oci-deploy-studio/releases) para fijar una versión.
 
 Abre el repositorio de la solución en Codex y pide «Usa OCI Deploy Studio para preparar el manifiesto v2 y Terraform para un bucket privado de OCI». La [skill de autoría](plugin/skills/oci-deploy-studio-project/SKILL.md) usa `plugin/scripts/deploy_studio.py` con Python 3.11. Para comprobar el validador del portal, los mantenedores pueden usar un checkout de confianza de CloudTechNext. El flujo de revisión y publicación del proyecto propietario se basa en GitHub JGangini.
 
 Para preparar un entorno Python aislado y comprobar un perfil OCI de forma local, usa el [bootstrap con uv](docs/bootstrap.md).
 
 ## Descargar un proyecto desde Codex
+
+El [catálogo del plugin](plugin/references/deployment-projects.json) registra los repositorios públicos de las soluciones OCI que Whiteboard puede ofrecer. Cada entrada vincula el identificador del proyecto en `terraform/deploy-studio.json` con su repositorio canónico. El [resolvedor del plugin](plugin/runtime/deploy-studio-source.mjs) acepta el ID del catálogo y un tag opcional. Por defecto consulta la última release estable en GitHub, fija su SHA y lee solo el manifiesto de ese commit. Entrega al backend de Whiteboard los grupos y campos del formulario junto con la release y el SHA. Publicar otra release compatible actualiza los formularios nuevos del proyecto. Para incorporar un repositorio, añade su entrada después de verificar una release publicada con manifiesto v2.
+
+La disponibilidad del catálogo permite descubrir un proyecto y abrir su formulario compatible. Whiteboard gestiona las entradas privadas, el inventario OCI y la aprobación. La ejecución de PLAN depende de la revisión y los controles de su ejecutor.
+
+En Codex, el servidor MCP local de OCI Deploy Studio expone `list_projects` y `resolve_form`. La respuesta pública del resolvedor incluye la estructura del formulario, el tag y el SHA para que el cliente los vincule a su sesión. El proceso conserva la resolución durante 60 segundos, reutiliza el manifiesto por SHA durante 30 minutos y respeta la espera indicada por GitHub. Estas dos herramientas solo leen datos públicos.
 
 Abre la carpeta donde quieres trabajar e invoca [Despliegue directo](plugin/skills/oci-deploy-studio-direct/SKILL.md). En PowerShell, después de instalar el plugin, puedes probar la descarga con Python 3.11 y uv:
 
